@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$0")/go-env.sh"
+app="$ROOT/dist/ClipBridge.app"
+contents="$app/Contents"
+if [[ "${1:-run}" != "--build-only" ]]; then
+  pkill -f "^$app/Contents/MacOS/ClipBridge([[:space:]]|$)" >/dev/null 2>&1 || true
+fi
+mkdir -p "$contents"/{MacOS,Helpers}
+go build -trimpath -o "$contents/Helpers/clipbridge-core" ./cmd/bridge
+export CLANG_MODULE_CACHE_PATH="$ROOT/.tooling/clang"
+swift build --product ClipBridge
+cp "$(swift build --show-bin-path)/ClipBridge" "$contents/MacOS/"
+cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>ClipBridge</string>
+<key>CFBundleIdentifier</key><string>kr.clipbridge.desktop</string>
+<key>CFBundleName</key><string>ClipBridge</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSLocalNetworkUsageDescription</key><string>연결한 기기 사이에 클립보드 텍스트를 전달합니다.</string>
+</dict></plist>
+PLIST
+codesign --force --sign - "$contents/Helpers/clipbridge-core"
+codesign --force --sign - "$app"
+case "${1:-run}" in
+  --build-only) exit 0;;
+  run|--verify) /usr/bin/open -n "$app";;
+  *) echo "usage: $0 [--build-only|--verify]"; exit 2;;
+esac
+if [[ "${1:-run}" == "--verify" ]]; then sleep 2; pgrep -x ClipBridge; fi

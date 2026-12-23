@@ -1,0 +1,168 @@
+package core
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/base32"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	Port      = "48321"
+	MaxText   = 64 * 1024
+	maxPacket = 512 * 1024
+	lifetime  = 2 * time.Minute
+	watchTime = 18 * time.Second
+)
+
+var (
+	errFormat = errors.New("잘못된 요청입니다")
+	errPin    = errors.New("허브 인증서가 다릅니다. 주소와 연결 코드를 확인하세요")
+	base      = base32.StdEncoding.WithPadding(base32.NoPadding)
+)
+
+type Request struct {
+	Op    string `json:"op"`
+	Token string `json:"token,omitempty"`
+	Code  string `json:"code,omitempty"`
+	Text  string `json:"text,omitempty"`
+	After string `json:"after,omitempty"`
+}
+
+type Reply struct {
+	Error string `json:"error,omitempty"`
+	ID    string `json:"id,omitempty"`
+	Token string `json:"token,omitempty"`
+	Text  string `json:"text,omitempty"`
+}
+
+type Credentials struct {
+	Host  string
+	Pin   string
+	Token string
+}
+
+func digest(b []byte) string {
+	h := sha256.Sum256(b)
+	return base.EncodeToString(h[:])
+}
+
+func address(host string) (string, error) {
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil || (!ip.IsPrivate() && !ip.IsLoopback()) {
+		return "", errors.New("허브의 사설 IPv4 주소를 입력하세요")
+	}
+	return net.JoinHostPort(ip.String(), Port), nil
+}
+
+func validText(s string) bool {
+	return len(s) > 0 && len(s) <= MaxText && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+func readPacket(r io.Reader, obj any) error {
+	var n uint32
+	if err := binary.Read(r, binary.BigEndian, &n); err != nil {
+		return err
+	}
+	if n < 2 || n > maxPacket {
+		return errFormat
+	}
+	data := make([]byte, n)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return err
+	}
+	if !utf8.Valid(data) {
+		return errFormat
+	}
+	return json.Unmarshal(data, obj)
+}
+
+func writePacket(w io.Writer, obj any) error {
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	if len(b) > maxPacket {
+		return errFormat
+	}
+	if err = binary.Write(w, binary.BigEndian, uint32(len(b))); err != nil {
+		return err
+	}
+	_, err = w.Write(b)
+	return err
+}
+
+// Each TLS connection carries exactly one request and response. Only the
+// certificate pin from the out-of-band pairing screen is trusted, never a CA.
+func exchange(addr, pin string, req Request) (Reply, string, error) {
+	var res Reply
+	var full string
+	if (req.Op == "pair" && len(pin) != 16) || (req.Op != "pair" && len(pin) != 52) {
+		return res, "", errPin
+	}
+	opt := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) != 1 {
+				return errPin
+			}
+			full = digest(cs.PeerCertificates[0].Raw)
+			if subtle.ConstantTimeCompare([]byte(full[:len(pin)]), []byte(pin)) != 1 {
+				return errPin
+			}
+			return nil
+		}}
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp4", addr, opt)
+	if err != nil {
+		return res, "", err
+	}
+	defer conn.Close()
+	deadline := 5 * time.Second
+	if req.Op == "watch" {
+		deadline += watchTime
+	}
+	conn.SetDeadline(time.Now().Add(deadline))
+	if err := writePacket(conn, req); err != nil {
+		return res, "", err
+	}
+	if err := readPacket(conn, &res); err != nil {
+		return res, "", err
+	}
+	if res.Error != "" {
+		return res, "", errors.New(res.Error)
+	}
+	return res, full, nil
+}
+
+func pair(host, code string) (Credentials, error) {
+	code = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(code)))
+	if len(code) != 22 {
+		return Credentials{}, errors.New("연결 코드 22자를 모두 입력하세요")
+	}
+	addr, err := address(host)
+	if err != nil {
+		return Credentials{}, err
+	}
+	r, pin, err := exchange(addr, code[:16], Request{Op: "pair", Code: code[16:]})
+	if err != nil {
+		return Credentials{}, err
+	}
+	if len(r.Token) != 52 {
+		return Credentials{}, errFormat
+	}
+	return Credentials{host, pin, r.Token}, nil
+}
+
+func secret() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base.EncodeToString(b)
+}
