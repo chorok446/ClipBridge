@@ -46,6 +46,18 @@ func TestImages(t *testing.T) {
 		if got := h.handle(Request{Op: "get", Images: true}, true); got.Size != b.Len() {
 			t.Fatal("hub GUI")
 		}
+		// Local Hub Mac outgoing image upload (Mac -> PC / Galaxy)
+		if out := h.handle(Request{Op: "putImage", Image: b.Bytes(), Size: b.Len()}, true); out.Error != "" || out.ID == "" {
+			t.Fatalf("local putImage failed: %s", out.Error)
+		}
+		if got := phone.send(t, Request{Op: "get", Images: true}); !bytes.Equal(got.Image, b.Bytes()) {
+			t.Fatal("phone did not receive Mac hub image")
+		}
+		if out := h.handle(Request{Op: "putImage", Image: []byte("junk"), Size: 4}, true); out.Error == "" {
+			t.Fatal("local invalid image accepted")
+		}
+		// Restore phone as sender for remaining assertions in loop
+		phone.send(t, Request{Op: "putImage", Image: b.Bytes(), Size: b.Len()})
 		for _, bad := range []Request{
 			{Op: "putImage", Token: phone.Token, Image: []byte("junk"), Size: 4},
 			{Op: "putImage", Size: MaxImage + 1, Token: phone.Token},

@@ -142,3 +142,71 @@ func TestSleepExpiry(t *testing.T) {
 		t.Fatal("expired read")
 	}
 }
+
+func TestClipboardHistory(t *testing.T) {
+	h, addr := testHub(t)
+	a, b := connect(t, h, addr), connect(t, h, addr)
+	first := a.send(t, Request{Op: "put", Text: "첫 번째 메모"})
+	second := a.send(t, Request{Op: "put", Text: "https://example.org/docs"})
+	// Duplicate top entry should update ID without duplicating list count.
+	second = a.send(t, Request{Op: "put", Text: "https://example.org/docs"})
+
+	hist := b.send(t, Request{Op: "history"}).History
+	if len(hist) != 2 || hist[0].ID != second.ID || hist[0].Kind != "link" || hist[1].ID != first.ID || hist[1].Kind != "text" {
+		t.Fatalf("unexpected history list: %+v", hist)
+	}
+	// Active slot has second item, but b can restore first item by ItemID even after active slot expires.
+	h.mu.Lock()
+	h.itemUntil = time.Now().UTC().Add(-time.Minute)
+	h.mu.Unlock()
+	if got := b.send(t, Request{Op: "get", ItemID: first.ID}); got.Text != "첫 번째 메모" {
+		t.Fatalf("restore history item failed: %+v", got)
+	}
+	b.send(t, Request{Op: "clearHistory"})
+	if len(a.send(t, Request{Op: "history"}).History) != 0 {
+		t.Fatal("history not cleared")
+	}
+}
+
+func TestUniversalLinkAndDeviceTargeting(t *testing.T) {
+	h, addr := testHub(t)
+	phone, win := connect(t, h, addr), connect(t, h, addr)
+	phone.send(t, Request{Op: "devices", Device: "Galaxy S25"})
+	win.send(t, Request{Op: "devices", Device: "Windows Desktop"})
+
+	devs := phone.send(t, Request{Op: "devices", Device: "Galaxy S25"}).Devices
+	var winID string
+	hasHub := false
+	for _, d := range devs {
+		if d.ID == "hub" {
+			hasHub = true
+		}
+		if d.Name == "Windows Desktop" {
+			winID = d.ID
+		}
+	}
+	if !hasHub || winID == "" {
+		t.Fatalf("missing expected target devices: %+v", devs)
+	}
+
+	// Reject dangerous non-HTTP schemes
+	if _, _, err := exchange(addr, phone.Pin, Request{Op: "openLink", Token: phone.Token, Text: "javascript:alert(1)"}); err == nil {
+		t.Fatal("unsafe scheme accepted")
+	}
+	if _, _, err := exchange(addr, phone.Pin, Request{Op: "openLink", Token: phone.Token, Text: "file:///etc/passwd"}); err == nil {
+		t.Fatal("file scheme accepted")
+	}
+
+	// Targeted link to Windows ONLY: Windows receives it, Hub ("local") does NOT.
+	hubStart := h.handle(Request{Op: "watch"}, true).ID
+	winStart := win.send(t, Request{Op: "watch"}).ID
+	phone.send(t, Request{Op: "openLink", Text: "문서 보기 https://example.org/page?x=1", Target: winID})
+
+	if hubWatch := h.handle(Request{Op: "watch", After: hubStart}, true); hubWatch.OpenURL != "" {
+		t.Fatalf("hub should not receive link targeted at Windows: %+v", hubWatch)
+	}
+	winWatch := win.send(t, Request{Op: "watch", After: winStart})
+	if winWatch.OpenURL != "https://example.org/page?x=1" {
+		t.Fatalf("Windows missed targeted link: %+v", winWatch)
+	}
+}

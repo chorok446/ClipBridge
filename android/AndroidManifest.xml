@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.clipbridge" android:versionName="0.3" android:versionCode="3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.clipbridge" android:versionName="0.4" android:versionCode="4">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -10,9 +10,9 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
                 <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="text/plain"/>
-                <data android:mimeType="image/*"/>
+                <data android:mimeType="*/*"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
@@ -26,6 +26,7 @@
             android:taskAffinity="kr.clipbridge.copy" android:noHistory="true"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
         <receiver android:name=".StopReceiver" android:exported="false"/>
+        <provider android:name=".ClipProvider" android:authorities="kr.clipbridge.provider" android:exported="false" android:grantUriPermissions="true"/>
         <service android:name=".ClipboardService" android:label="ClipBridge" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/clipboard_service"/>

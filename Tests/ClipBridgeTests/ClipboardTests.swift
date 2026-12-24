@@ -40,8 +40,22 @@ private func checkBoard(_ check: (Bool) -> Void) {
         check(board.data(forType: kind == .png ? .png : .init("public.jpeg")) == data)
         check(NSImage(pasteboard: board)?.representations.first?.pixelsWide == 4)
         check(board.data(forType: .tiff) != nil && Clipboard.text(board) == nil)
+        // Echo suppression: received image must not be re-read for upload.
+        check(Clipboard.image(board) == nil)
         let old = board.changeCount
         check(!Clipboard.write("", image: Data([0,1,2]), to: board))
         check(board.changeCount == old)
     }
+    // Outgoing image copy on Mac should be readable and stripped/encoded cleanly.
+    board.clearContents()
+    let outgoingPNG = pixel.representation(using: .png, properties: [:])!
+    board.setData(outgoingPNG, forType: .png)
+    if let readImg = Clipboard.image(board) {
+        check(NSImage(data: readImg)?.representations.first?.pixelsWide == 4)
+    } else {
+        check(false)
+    }
+    // File URL copy in Finder must not be misdetected as an image pixel copy.
+    board.setString("file:///tmp/photo.png", forType: .init("public.file-url"))
+    check(Clipboard.image(board) == nil)
 }

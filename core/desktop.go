@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,24 +13,33 @@ import (
 )
 
 type Command struct {
-	Op   string `json:"op"`
-	Host string `json:"host"`
-	Code string `json:"code"`
-	Text string `json:"text"`
-	Auto bool   `json:"auto"`
+	Image   []byte `json:"image,omitempty"`
+	Op      string `json:"op"`
+	Host    string `json:"host"`
+	Code    string `json:"code"`
+	Text    string `json:"text"`
+	ItemID  string `json:"itemId,omitempty"`
+	Target  string `json:"target,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Auto    bool   `json:"auto"`
+	Sharing int    `json:"sharing,omitempty"`
 }
 
 type Event struct {
-	Image []byte `json:"image,omitempty"`
-	Kind  string `json:"kind"`
-	Value string `json:"value"`
-	Host  string `json:"host"`
-	Count int    `json:"count"`
+	Image   []byte        `json:"image,omitempty"`
+	History []HistoryItem `json:"history,omitempty"`
+	Devices []DeviceInfo  `json:"devices,omitempty"`
+	Kind    string        `json:"kind"`
+	Value   string        `json:"value"`
+	Host    string        `json:"host"`
+	Count   int           `json:"count"`
+	Sharing int           `json:"sharing"`
 }
 
 type prefs struct {
-	Mode string
-	Cred Credentials
+	Mode    string
+	Cred    Credentials
+	Sharing int
 }
 
 func hosts() string {
@@ -52,6 +62,7 @@ func hosts() string {
 
 type Desktop struct {
 	dir        string
+	downloads  string
 	config     prefs
 	hub        *hub
 	generation atomic.Uint64
@@ -59,6 +70,17 @@ type Desktop struct {
 	actions    chan Command
 	emit       func(Event)
 	writes     sync.Mutex
+	sending    sync.Mutex
+}
+
+func (d *Desktop) resolveDownloads() (string, error) {
+	if d.downloads != "" {
+		if err := os.MkdirAll(d.downloads, 0755); err != nil {
+			return "", err
+		}
+		return d.downloads, nil
+	}
+	return DownloadsDir()
 }
 
 func (d *Desktop) event(e Event) {
@@ -80,12 +102,69 @@ func (d *Desktop) failure(err error) {
 }
 
 func (d *Desktop) show() {
-	e := Event{Kind: "mode", Value: d.config.Mode, Host: d.config.Cred.Host}
+	e := Event{Kind: "mode", Value: d.config.Mode, Host: d.config.Cred.Host, Sharing: d.config.Sharing}
 	if d.hub != nil {
 		e.Host = hosts()
 		e.Count = d.hub.count()
 	}
 	d.event(e)
+}
+
+// Takes the connection explicitly: background goroutines must not read d.config.
+func (d *Desktop) emitHistory(h *hub, cred Credentials) {
+	if res, err := perform(h, cred, Request{Op: "history"}); err == nil {
+		list := res.History
+		if list == nil {
+			list = []HistoryItem{}
+		}
+		devs := res.Devices
+		if devs == nil {
+			devs = []DeviceInfo{}
+		}
+		d.event(Event{Kind: "history", History: list, Devices: devs})
+	}
+}
+
+// Runs outside the action queue so a large upload never delays clipboard sharing.
+func (d *Desktop) sendFile(h *hub, cred Credentials, path, target string) {
+	d.sending.Lock()
+	defer d.sending.Unlock()
+	d.status("파일 전송 중 · " + filepath.Base(path))
+	var info FileInfo
+	var err error
+	if h != nil {
+		info, err = h.storeLocalFile(path, target)
+	} else {
+		info, err = uploadFileClient(cred, path, target)
+	}
+	if err != nil {
+		d.failure(err)
+		return
+	}
+	d.status(fmt.Sprintf("파일 전송 완료 · %s (%s)", info.Name, humanBytes(info.Size)))
+	d.emitHistory(h, cred)
+}
+
+func (d *Desktop) receiveFile(h *hub, cred Credentials, id string) {
+	dir, err := d.resolveDownloads()
+	if err != nil {
+		d.failure(err)
+		return
+	}
+	saved, _, err := downloadFileToDir(h, cred, id, dir)
+	if err != nil {
+		d.failure(err)
+		return
+	}
+	d.event(Event{Kind: "fileSaved", Value: saved})
+	d.status("파일 저장 완료 · " + filepath.Base(saved))
+}
+
+func (d *Desktop) startAutoWatch() {
+	g := d.generation.Add(1)
+	d.auto = true
+	d.status("자동 공유 연결 중…")
+	go d.watch(d.hub, d.config.Cred, g)
 }
 
 func (d *Desktop) handle(c Command) {
@@ -97,26 +176,41 @@ func (d *Desktop) handle(c Command) {
 			d.status("설정 파일을 읽을 수 없습니다")
 			return
 		}
+		if p.Sharing < 0 || p.Sharing > 2 {
+			p.Sharing = 0
+		}
 		if p.Mode == "hub" {
+			d.config.Sharing = p.Sharing
 			d.handle(Command{Op: "hub"})
 			return
 		}
 		d.config = p
 		d.show()
 		if p.Mode == "client" {
-			d.handle(Command{Op: "check"})
+			if p.Sharing > 0 {
+				d.startAutoWatch()
+			} else {
+				d.handle(Command{Op: "check"})
+			}
 		}
 	case "hub":
 		if d.hub != nil {
+			d.config.Mode = "hub"
 			d.show()
+			if d.config.Sharing > 0 && !d.auto {
+				d.startAutoWatch()
+			}
 			return
 		}
-		h, err := startHub(filepath.Join(d.dir, "identity.json"), ":"+Port, func(n int) { d.event(Event{Kind: "paired", Count: n}) })
+		h, err := startHub(filepath.Join(d.dir, "identity.json"), ":"+Port, func(n int) {
+			d.event(Event{Kind: "paired", Count: n})
+			d.Do(Command{Op: "history"})
+		})
 		if err != nil {
 			d.status("허브를 시작할 수 없습니다. 포트 48321 또는 설정 폴더를 확인하세요")
 			return
 		}
-		next := prefs{Mode: "hub"}
+		next := prefs{Mode: "hub", Sharing: d.config.Sharing}
 		if save(path, next) != nil {
 			h.stop()
 			d.status("설정을 저장할 수 없습니다")
@@ -124,7 +218,11 @@ func (d *Desktop) handle(c Command) {
 		}
 		d.hub, d.config = h, next
 		d.show()
-		d.status("허브 실행 중 · 수동 공유")
+		if next.Sharing > 0 {
+			d.startAutoWatch()
+		} else {
+			d.status("허브 실행 중 · 수동 공유")
+		}
 	case "invite":
 		if d.hub == nil {
 			return
@@ -140,6 +238,7 @@ func (d *Desktop) handle(c Command) {
 			return
 		}
 		d.event(Event{Kind: "paired"})
+		d.event(Event{Kind: "history", History: []HistoryItem{}})
 		d.status("모든 기기 연결을 해제했습니다")
 	case "reset":
 		d.auto = false
@@ -154,6 +253,7 @@ func (d *Desktop) handle(c Command) {
 			d.status("설정을 삭제하지 못했습니다")
 			return
 		}
+		d.event(Event{Kind: "history", History: []HistoryItem{}})
 		d.status("연결 중지")
 	case "pair":
 		if d.config.Mode != "" {
@@ -165,7 +265,7 @@ func (d *Desktop) handle(c Command) {
 			d.failure(err)
 			return
 		}
-		next := prefs{"client", cred}
+		next := prefs{Mode: "client", Cred: cred}
 		if save(path, next) != nil {
 			d.status("설정을 저장할 수 없습니다")
 			return
@@ -173,19 +273,74 @@ func (d *Desktop) handle(c Command) {
 		d.config = next
 		d.show()
 		d.status("연결 완료 · 수동 공유")
+		d.emitHistory(d.hub, d.config.Cred)
 	case "auto":
 		if d.config.Mode == "" {
 			return
 		}
-		g := d.generation.Add(1)
-		d.auto = c.Auto
+		sharing := c.Sharing
+		if sharing == 0 && c.Auto {
+			sharing = 1
+		}
+		if sharing < 0 || sharing > 2 {
+			sharing = 0
+		}
+		wasAuto := d.auto
+		d.config.Sharing = sharing
+		_ = save(path, d.config)
+		d.auto = sharing > 0
 		if !d.auto {
+			d.generation.Add(1)
 			d.status("자동 공유 중지 · 수동 공유 가능")
 			return
 		}
-		d.status("자동 공유 연결 중…")
-		go d.watch(d.hub, d.config.Cred, g)
-	case "get", "put", "check":
+		if !wasAuto {
+			d.startAutoWatch()
+		}
+	case "putFile":
+		if d.config.Mode == "" {
+			d.status("먼저 허브를 설정하세요")
+			return
+		}
+		if strings.TrimSpace(c.Path) == "" {
+			return
+		}
+		h, cred := d.hub, d.config.Cred
+		go d.sendFile(h, cred, c.Path, c.Target)
+	case "getFile":
+		if d.config.Mode == "" {
+			d.status("먼저 허브를 설정하세요")
+			return
+		}
+		h, cred := d.hub, d.config.Cred
+		go d.receiveFile(h, cred, c.ItemID)
+	case "openLink":
+		if d.config.Mode == "" {
+			d.status("먼저 허브를 설정하세요")
+			return
+		}
+		if _, err := perform(d.hub, d.config.Cred, Request{Op: "openLink", Text: c.Text, Target: c.Target}); err != nil {
+			d.failure(err)
+			return
+		}
+		d.status("원격 기기 브라우저로 링크를 보냈습니다")
+		d.emitHistory(d.hub, d.config.Cred)
+	case "history":
+		if d.config.Mode == "" {
+			return
+		}
+		d.emitHistory(d.hub, d.config.Cred)
+	case "clearHistory":
+		if d.config.Mode == "" {
+			return
+		}
+		if _, err := perform(d.hub, d.config.Cred, Request{Op: "clearHistory"}); err != nil {
+			d.failure(err)
+			return
+		}
+		d.event(Event{Kind: "history", History: []HistoryItem{}})
+		d.status("최근 공유 기록을 모두 비웠습니다")
+	case "get", "put", "putImage", "check":
 		if d.config.Mode == "" {
 			d.status("먼저 허브를 설정하세요")
 			return
@@ -197,11 +352,21 @@ func (d *Desktop) handle(c Command) {
 			d.status("64 KiB 이하의 텍스트만 보낼 수 있습니다")
 			return
 		}
+		if c.Op == "putImage" && (len(c.Image) == 0 || len(c.Image) > MaxImage) {
+			d.status("16 MiB 이하의 이미지만 보낼 수 있습니다")
+			return
+		}
 		op := c.Op
 		if op == "check" {
 			op = "watch"
 		}
-		res, err := perform(d.hub, d.config.Cred, Request{Op: op, Text: c.Text, Images: true})
+		req := Request{Op: op, Text: c.Text, ItemID: c.ItemID, Images: true}
+		if c.Op == "putImage" {
+			req.Text = ""
+			req.Image = c.Image
+			req.Size = len(c.Image)
+		}
+		res, err := perform(d.hub, d.config.Cred, req)
 		if err != nil {
 			d.failure(err)
 			return
@@ -211,8 +376,13 @@ func (d *Desktop) handle(c Command) {
 			d.event(Event{Kind: "clip", Value: res.Text, Image: res.Image})
 		case "put":
 			d.status("공유 완료 · 2분간 수신 가능")
+			d.emitHistory(d.hub, d.config.Cred)
+		case "putImage":
+			d.status("이미지 공유 완료 · 2분간 수신 가능")
+			d.emitHistory(d.hub, d.config.Cred)
 		case "check":
 			d.status("허브 연결됨 · 수동 공유")
+			d.emitHistory(d.hub, d.config.Cred)
 		}
 	}
 }
@@ -232,9 +402,17 @@ func (d *Desktop) watch(h *hub, cred Credentials, g uint64) {
 		}
 		if after == "" {
 			d.status("자동 수신 연결됨 · 새 항목부터 적용")
+			d.emitHistory(h, cred)
 		}
-		if validText(out.Text) || len(out.Image) > 0 {
+		if out.OpenURL != "" && isHTTPURL(out.OpenURL) {
+			d.event(Event{Kind: "openLink", Value: out.OpenURL})
+			d.emitHistory(h, cred)
+		} else if out.File != nil {
+			d.receiveFile(h, cred, out.File.ID)
+			d.emitHistory(h, cred)
+		} else if validText(out.Text) || len(out.Image) > 0 {
 			d.event(Event{Kind: "autoClip", Value: out.Text, Image: out.Image})
+			d.emitHistory(h, cred)
 		}
 		after = out.ID
 	}
@@ -258,6 +436,10 @@ func (d *Desktop) Do(c Command) {
 	select {
 	case d.actions <- c:
 	default:
+		if c.Op == "putFile" { // Never drop part of a multi-file selection.
+			go func() { d.actions <- c }()
+			return
+		}
 		d.status("처리 지연으로 요청을 건너뛰었습니다")
 	}
 }

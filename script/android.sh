@@ -6,15 +6,17 @@ BT="${ANDROID_BUILD_TOOLS:-$SDK/build-tools/36.0.0}"
 if [[ ! -x "$BT/aapt2" ]]; then BT="$PWD/.tooling/tools/android-16"; fi
 API="$SDK/platforms/android-36/android.jar"
 [[ -f "$API" ]] || API="$SDK/android-36/android.jar"
+KOTLINC="${KOTLIN_HOME:-$PWD/.tooling/kotlinc}/bin/kotlinc"
+[[ -x "$KOTLINC" ]] || KOTLINC="$(command -v kotlinc)"
 OUT="$PWD/.build/android"
 mkdir -p "$OUT" .tooling dist
 WORK=$(mktemp -d "$OUT/build.XXXXXX")
 "$BT/aapt2" compile --dir android/res -o "$WORK/res.zip"
 "$BT/aapt2" link --manifest android/AndroidManifest.xml -I "$API" -o "$WORK/unsigned.apk" "$WORK/res.zip"
-mkdir -p "$WORK/classes"
-javac -encoding UTF-8 --release 11 -classpath "$API" -d "$WORK/classes" android/src/kr/clipbridge/*.java
-java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 29 --lib "$API" --output "$WORK" "$WORK"/classes/kr/clipbridge/*.class
-(cd "$WORK" && zip -q unsigned.apk classes.dex)
+"$KOTLINC" -jvm-target 11 -no-reflect -include-runtime -classpath "$API" \
+  -d "$WORK/app.jar" android/src/kr/clipbridge/*.kt
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 29 --lib "$API" --output "$WORK" "$WORK/app.jar"
+(cd "$WORK" && zip -q unsigned.apk classes*.dex)
 "$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 # Keep the personal development signing key local, separate from distributable files.
 umask 077

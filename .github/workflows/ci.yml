@@ -27,6 +27,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Ensure Kotlin compiler
+        run: |
+          if ! command -v kotlinc >/dev/null 2>&1; then
+            mkdir -p .tooling
+            curl -fsSL -o .tooling/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip
+            echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  .tooling/kotlin-compiler.zip" | sha256sum -c -
+            unzip -q .tooling/kotlin-compiler.zip -d .tooling
+            echo "$PWD/.tooling/kotlinc/bin" >> "$GITHUB_PATH"
+          fi
       - name: Validate protocol, filters and Android APK
         run: |
           test -z "$(gofmt -l core cmd)"
