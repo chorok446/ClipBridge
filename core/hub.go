@@ -102,6 +102,7 @@ func loadIdentity(path string) (identity, *tls.Config, error) {
 
 type historyEntry struct {
 	meta    HistoryItem
+	author  string
 	text    string
 	image   []byte
 	expires time.Time
@@ -319,25 +320,28 @@ func publicDeviceID(sender string) string {
 	return sender
 }
 
+// Called under h.mu.
+func (h *hub) nameOf(author string) string {
+	if author == "local" {
+		return LocalDeviceName()
+	}
+	if name := h.id.Names[author]; name != "" {
+		return name
+	}
+	return "기기 " + publicDeviceID(author)[:4]
+}
+
 func (h *hub) devicesFor(caller string) []DeviceInfo {
 	var out []DeviceInfo
 	if caller != "local" {
-		hubName := LocalDeviceName()
-		if !strings.Contains(hubName, "허브") {
-			hubName = strings.Replace(hubName, "Mac", "Mac 허브", 1)
-		}
-		out = append(out, DeviceInfo{ID: "hub", Name: hubName})
+		out = append(out, DeviceInfo{ID: "hub", Name: h.nameOf("local")})
 	}
 	for client := range h.id.Clients {
 		if client == caller {
 			continue
 		}
 		id := publicDeviceID(client)
-		name := h.id.Names[client]
-		if name == "" {
-			name = "기기 " + id[:4]
-		}
-		out = append(out, DeviceInfo{ID: id, Name: name})
+		out = append(out, DeviceInfo{ID: id, Name: h.nameOf(client)})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
@@ -455,7 +459,7 @@ func (h *hub) pruneHistory() {
 	h.history = kept
 }
 
-func (h *hub) recordHistory(rev, text string, img []byte) {
+func (h *hub) recordHistory(author, rev, text string, img []byte) {
 	h.pruneHistory()
 	now := time.Now().UTC()
 	meta := HistoryItem{ID: rev, At: now.Unix()}
@@ -468,7 +472,7 @@ func (h *hub) recordHistory(rev, text string, img []byte) {
 		meta.URL = ExtractHTTPURL(text)
 		meta.Size = len(text)
 	}
-	entry := historyEntry{meta: meta, text: text, image: img, expires: now.Add(historyLifetime)}
+	entry := historyEntry{meta: meta, author: author, text: text, image: img, expires: now.Add(historyLifetime)}
 	if text != "" && len(h.history) > 0 && h.history[0].text == text {
 		h.history[0] = entry
 		return
@@ -477,7 +481,7 @@ func (h *hub) recordHistory(rev, text string, img []byte) {
 	h.pruneHistory()
 }
 
-func (h *hub) recordFileHistory(info FileInfo) {
+func (h *hub) recordFileHistory(author string, info FileInfo) {
 	h.pruneHistory()
 	now := time.Now().UTC()
 	meta := HistoryItem{
@@ -487,7 +491,7 @@ func (h *hub) recordFileHistory(info FileInfo) {
 		Size:    info.Size,
 		At:      now.Unix(),
 	}
-	entry := historyEntry{meta: meta, expires: now.Add(fileLifetime)}
+	entry := historyEntry{meta: meta, author: author, expires: now.Add(fileLifetime)}
 	h.history = append([]historyEntry{entry}, h.history...)
 	h.pruneHistory()
 }
@@ -534,7 +538,7 @@ func (h *hub) handle(r Request, local bool) Reply {
 			openURL: u,
 			expires: exp,
 		})
-		h.recordHistory(rev, u, nil)
+		h.recordHistory(sender, rev, u, nil)
 		return Reply{ID: rev, OpenURL: u}
 	case "put", "putImage":
 		if r.Op == "putImage" {
@@ -563,7 +567,7 @@ func (h *hub) handle(r Request, local bool) Reply {
 			image:   r.Image,
 			expires: exp,
 		})
-		h.recordHistory(rev, r.Text, r.Image)
+		h.recordHistory(sender, rev, r.Text, r.Image)
 		h.expires = time.AfterFunc(lifetime, func() {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -606,6 +610,9 @@ func (h *hub) handle(r Request, local bool) Reply {
 		list := make([]HistoryItem, len(h.history))
 		for i, entry := range h.history {
 			list[i] = entry.meta
+			if entry.author != sender {
+				list[i].From = h.nameOf(entry.author)
+			}
 		}
 		return Reply{History: list, Devices: h.devicesFor(sender)}
 	case "clearHistory":
@@ -658,14 +665,14 @@ func (h *hub) handle(r Request, local bool) Reply {
 				}
 				switch ev.kind {
 				case "link":
-					return Reply{ID: ev.id, OpenURL: ev.openURL}
+					return Reply{ID: ev.id, OpenURL: ev.openURL, From: h.nameOf(ev.author)}
 				case "file":
 					if ev.file != nil {
-						return Reply{ID: ev.id, File: ev.file}
+						return Reply{ID: ev.id, File: ev.file, From: h.nameOf(ev.author)}
 					}
 				case "clip":
 					if len(ev.image) > 0 || ev.text != "" {
-						out := Reply{ID: ev.id, Text: ev.text}
+						out := Reply{ID: ev.id, Text: ev.text, From: h.nameOf(ev.author)}
 						if r.Images && len(ev.image) > 0 {
 							out.Image = ev.image
 							out.Size = len(ev.image)

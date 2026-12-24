@@ -43,6 +43,7 @@ type HistoryItem struct {
 	Kind    string `json:"kind"`
 	Preview string `json:"preview"`
 	URL     string `json:"url,omitempty"`
+	From    string `json:"from,omitempty"`
 	Size    int    `json:"size,omitempty"`
 	At      int64  `json:"at"`
 }
@@ -78,6 +79,7 @@ type Reply struct {
 	Text    string        `json:"text,omitempty"`
 	OpenURL string        `json:"openUrl,omitempty"`
 	File    *FileInfo     `json:"file,omitempty"`
+	From    string        `json:"from,omitempty"`
 	History []HistoryItem `json:"history,omitempty"`
 	Devices []DeviceInfo  `json:"devices,omitempty"`
 }

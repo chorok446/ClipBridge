@@ -251,7 +251,7 @@ func (h *hub) storeFileFromReader(sender, rawName, target string, size int, src 
 		expires: exp,
 	}}, h.files...)
 	h.pruneFiles()
-	h.recordFileHistory(info)
+	h.recordFileHistory(sender, info)
 	time.AfterFunc(fileLifetime+time.Second, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
