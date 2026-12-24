@@ -393,7 +393,7 @@ func (d *Desktop) handle(c Command) {
 }
 
 func (d *Desktop) watch(h *hub, cred Credentials, g uint64) {
-	after := ""
+	after, lost := "", false
 	for d.generation.Load() == g {
 		out, err := perform(h, cred, Request{Op: "watch", After: after, Images: true})
 		if d.generation.Load() != g {
@@ -401,14 +401,18 @@ func (d *Desktop) watch(h *hub, cred Credentials, g uint64) {
 		}
 		if err != nil {
 			d.status("자동 공유 연결 끊김 · 다시 시도 중")
-			after = ""
+			lost = true // Keep after: the hub still holds what was shared meanwhile.
 			time.Sleep(4 * time.Second)
 			continue
 		}
 		if after == "" {
 			d.status("자동 수신 연결됨 · 새 항목부터 적용")
 			d.emitHistory(h, cred)
+		} else if lost {
+			d.status("자동 수신 다시 연결됨")
+			d.emitHistory(h, cred)
 		}
+		lost = false
 		if out.OpenURL != "" && isHTTPURL(out.OpenURL) {
 			d.event(Event{Kind: "openLink", Value: out.OpenURL})
 			d.emitHistory(h, cred)
