@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct Event: Decodable {
+    var image: Data?
     var kind: String
     var value: String
     var host: String
@@ -49,14 +50,16 @@ final class Model: ObservableObject {
             while true {
                 let data = source.availableData
                 if data.isEmpty { break }
-                partial.append(data)
-                while let end = partial.firstIndex(of: 10) {
-                    let line = partial[..<end]
-                    if let e = try? JSONDecoder().decode(Event.self, from: line) {
+                var start = data.startIndex
+                for end in data.indices where data[end] == 10 {
+                    partial.append(data[start..<end])
+                    if let e = try? JSONDecoder().decode(Event.self, from: partial) {
                         DispatchQueue.main.async { [weak self] in self?.handle(e) }
                     }
-                    partial.removeSubrange(...end)
+                    partial.removeAll()
+                    start = end + 1
                 }
+                partial.append(data[start...])
             }
         }
         command("init")
@@ -116,7 +119,7 @@ final class Model: ObservableObject {
             if e.kind == "autoClip" && !auto { return }
             let board = NSPasteboard.general
             if e.kind == "autoClip", sharing == 2, board.changeCount != lastChange { return }
-            if Clipboard.write(e.value, to: board) { status = "받기 완료 · ⌘V로 붙여넣으세요." }
+            if Clipboard.write(e.value, image: e.image, to: board) { status = "받기 완료 · ⌘V로 붙여넣으세요." }
             else { status = "클립보드에 쓰지 못했습니다." }
             lastChange = board.changeCount
         default: break

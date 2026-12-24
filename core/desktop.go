@@ -20,6 +20,7 @@ type Command struct {
 }
 
 type Event struct {
+	Image []byte `json:"image,omitempty"`
 	Kind  string `json:"kind"`
 	Value string `json:"value"`
 	Host  string `json:"host"`
@@ -200,14 +201,14 @@ func (d *Desktop) handle(c Command) {
 		if op == "check" {
 			op = "watch"
 		}
-		res, err := perform(d.hub, d.config.Cred, Request{Op: op, Text: c.Text})
+		res, err := perform(d.hub, d.config.Cred, Request{Op: op, Text: c.Text, Images: true})
 		if err != nil {
 			d.failure(err)
 			return
 		}
 		switch c.Op {
 		case "get":
-			d.event(Event{Kind: "clip", Value: res.Text})
+			d.event(Event{Kind: "clip", Value: res.Text, Image: res.Image})
 		case "put":
 			d.status("공유 완료 · 2분간 수신 가능")
 		case "check":
@@ -219,7 +220,7 @@ func (d *Desktop) handle(c Command) {
 func (d *Desktop) watch(h *hub, cred Credentials, g uint64) {
 	after := ""
 	for d.generation.Load() == g {
-		out, err := perform(h, cred, Request{Op: "watch", After: after})
+		out, err := perform(h, cred, Request{Op: "watch", After: after, Images: true})
 		if d.generation.Load() != g {
 			return
 		}
@@ -232,8 +233,8 @@ func (d *Desktop) watch(h *hub, cred Credentials, g uint64) {
 		if after == "" {
 			d.status("자동 수신 연결됨 · 새 항목부터 적용")
 		}
-		if validText(out.Text) {
-			d.event(Event{Kind: "autoClip", Value: out.Text})
+		if validText(out.Text) || len(out.Image) > 0 {
+			d.event(Event{Kind: "autoClip", Value: out.Text, Image: out.Image})
 		}
 		after = out.ID
 	}

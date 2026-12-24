@@ -27,4 +27,4 @@ fi
 java -jar "$BT/lib/apksigner.jar" sign --ks "$KEY" --ks-pass "file:$PASS" --out dist/ClipBridge.apk "$WORK/aligned.apk"
 chmod 644 dist/ClipBridge.apk
 java -jar "$BT/lib/apksigner.jar" verify --verbose dist/ClipBridge.apk
-"$BT/aapt2" dump badging dist/ClipBridge.apk | head -20
+"$BT/aapt2" dump badging dist/ClipBridge.apk | sed -n '1,20p'

@@ -136,7 +136,7 @@ func TestSleepExpiry(t *testing.T) {
 	h, _ := testHub(t)
 	h.handle(Request{Op: "put", Text: "private"}, true)
 	h.mu.Lock()
-	h.textUntil = time.Now().UTC().Add(-time.Second)
+	h.itemUntil = time.Now().UTC().Add(-time.Second)
 	h.mu.Unlock()
 	if h.handle(Request{Op: "get"}, true).Text != "" {
 		t.Fatal("expired read")

@@ -19,7 +19,8 @@ public final class ClipboardService extends AccessibilityService {
     private final ExecutorService sendQueue = Executors.newSingleThreadExecutor();
     private final ExecutorService watchQueue = Executors.newSingleThreadExecutor();
     private volatile Session session;
-    private long lastTrigger, lastStamp, quietUntil;
+    private long lastTrigger, quietUntil;
+    private volatile long lastStamp;
     @SuppressWarnings("deprecation")
     private static final int EVENTS = AccessibilityEvent.TYPE_VIEW_CLICKED
         | AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
@@ -163,6 +164,14 @@ public final class ClipboardService extends AccessibilityService {
             if (ClipText.blocked(description)) return;
             ClipData clip = board.getPrimaryClip();
             if (clip == null || clip.getDescription().getTimestamp() != description.getTimestamp()) return;
+            android.net.Uri uri = ClipImage.fromClip(clip);
+            if (uri != null) {
+                if (!Transfer.settings(a).getBoolean(ClipImage.AUTO,false)) return;
+                long stamp = description.getTimestamp();
+                service.lastStamp = stamp;
+                service.sendQueue.execute(() -> service.sendImage(s,uri,stamp));
+                return;
+            }
             String text = ClipText.plain(clip);
             if (!AutoPolicy.eligible(text)) {
                 service.notice(s,"민감하거나 지원하지 않는 항목을 건너뛰었습니다");
@@ -181,6 +190,23 @@ public final class ClipboardService extends AccessibilityService {
             });
         } catch (SecurityException denied) {
             service.notice(s,"자동 읽기 제한 · 빠른 설정의 보내기를 사용하세요");
+        }
+    }
+
+    private void sendImage(Session s,android.net.Uri uri,long stamp) {
+        if (session != s || !unlocked(this) || stamp != lastStamp) return;
+        byte[] data;
+        try { data = ClipImage.encode(this,uri); }
+        catch (Exception | OutOfMemoryError e) {
+            main.post(() -> notice(s,ClipImage.unavailable()));return;
+        }
+        if (session != s || !unlocked(this) || stamp != lastStamp
+                || !Transfer.settings(this).getBoolean(ClipImage.AUTO,false)) return;
+        try {
+            JSONObject r = Transfer.upload(s.host,s.pin,s.token,s.calls,data);
+            main.post(() -> notice(s,r.has("id") ? "이미지를 보냈습니다" : "이미지 전송 실패 · 허브를 업데이트하세요"));
+        } catch (Exception e) {
+            main.post(() -> notice(s,"이미지 전송 실패 · 네트워크와 허브를 확인하세요"));
         }
     }
 

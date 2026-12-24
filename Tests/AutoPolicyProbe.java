@@ -5,9 +5,9 @@ final class AutoPolicyProbe {
         if (!condition) throw new AssertionError();
     }
     public static void main(String[] args) {
-        for(String s:new String[]{"복사","링크 주소 복사","Copy link","Copy","COPY","Copy text"})
+        for(String s:new String[]{"복사","이미지 복사","스크린샷 복사","Copy image","링크 주소 복사","Copy link","Copy","COPY","Copy text"})
             check(AutoPolicy.signal(s,true));
-        for(String s:new String[]{"클립보드에 복사했어요.","텍스트가 복사되었습니다.","Text copied","Copied to clipboard."})
+        for(String s:new String[]{"클립보드에 복사했어요.","텍스트가 복사되었습니다.","Image copied","Text copied","Copied to clipboard."})
             check(AutoPolicy.signal(s,false));
         for(String s:new String[]{"저장","Copywriter","Copyright","붙여넣기","Copy failed","이전 복사본 보기"})
             check(!AutoPolicy.signal(s,true) && !AutoPolicy.signal(s,false));

@@ -96,8 +96,10 @@ type hub struct {
 	listener               net.Listener
 	closed                 bool
 	changed                chan struct{}
+	uploads                chan struct{}
+	image                  []byte
 	code                   string
-	until, textUntil       time.Time
+	until, itemUntil       time.Time
 	remaining              int
 	revision, author, text string
 	expires                *time.Timer
@@ -113,7 +115,7 @@ func startHub(path, bind string, onPair func(int)) (*hub, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &hub{id: id, path: path, listener: ln, changed: make(chan struct{}), revision: secret(), onPair: onPair}
+	h := &hub{uploads: make(chan struct{}, 2), id: id, path: path, listener: ln, changed: make(chan struct{}), revision: secret(), onPair: onPair}
 	go h.serve()
 	return h, nil
 }
@@ -143,7 +145,18 @@ func (h *hub) serve() {
 				return
 			}
 			c.SetDeadline(time.Now().Add(watchTime + 5*time.Second))
-			writePacket(c, h.handle(req, false))
+			var out Reply
+			if req.Op == "putImage" {
+				out = h.upload(c, req)
+			} else {
+				out = h.handle(req, false)
+			}
+			if len(out.Image) > 0 {
+				c.SetDeadline(time.Now().Add(imageTimeout))
+			}
+			if writePacket(c, out) == nil && len(out.Image) > 0 {
+				c.Write(out.Image)
+			}
 		}()
 	}
 }
@@ -184,6 +197,7 @@ func (h *hub) clear() {
 	if h.expires != nil {
 		h.expires.Stop()
 	}
+	h.image = nil
 	h.text, h.author, h.revision = "", "", secret()
 	close(h.changed)
 	h.changed = make(chan struct{})
@@ -215,7 +229,7 @@ func (h *hub) count() int {
 	return len(h.id.Clients)
 }
 func (h *hub) expireIfNeeded() {
-	if h.text != "" && !time.Now().Before(h.textUntil) {
+	if (h.text != "" || len(h.image) > 0) && !time.Now().Before(h.itemUntil) {
 		h.clear()
 	}
 }
@@ -235,13 +249,16 @@ func (h *hub) handle(r Request, local bool) Reply {
 		return Reply{Error: "기기 연결을 다시 설정하세요"}
 	}
 	switch r.Op {
-	case "put":
-		if !validText(r.Text) {
+	case "put", "putImage":
+		if r.Op == "putImage" && (len(r.Image) == 0 || r.Size != len(r.Image) || r.Text != "") {
+			return Reply{Error: "이미지 크기를 확인하세요"}
+		}
+		if r.Op == "put" && !validText(r.Text) {
 			return Reply{Error: "64 KiB 이하의 텍스트만 보낼 수 있습니다"}
 		}
 		h.clear()
-		h.author, h.text = sender, r.Text
-		h.textUntil = time.Now().UTC().Add(lifetime)
+		h.author, h.text, h.image = sender, r.Text, r.Image
+		h.itemUntil = time.Now().UTC().Add(lifetime)
 		rev := h.revision
 		h.expires = time.AfterFunc(lifetime, func() {
 			h.mu.Lock()
@@ -253,10 +270,13 @@ func (h *hub) handle(r Request, local bool) Reply {
 		return Reply{ID: rev}
 	case "get":
 		h.expireIfNeeded()
-		if h.text == "" {
-			return Reply{Error: "최근 2분 이내에 공유한 텍스트가 없습니다"}
+		if h.text == "" && len(h.image) == 0 {
+			return Reply{Error: "최근 2분 이내에 공유한 항목이 없습니다"}
 		}
-		return Reply{ID: h.revision, Text: h.text}
+		if !r.Images && len(h.image) > 0 {
+			return Reply{Error: "최근 이미지는 컴퓨터에서 받을 수 있습니다"}
+		}
+		return h.payload(r.Images)
 	case "watch":
 		if r.After == "" {
 			return Reply{ID: h.revision}
@@ -276,7 +296,7 @@ func (h *hub) handle(r Request, local bool) Reply {
 		h.expireIfNeeded()
 		out := Reply{ID: h.revision}
 		if r.After != h.revision && sender != h.author {
-			out.Text = h.text
+			out = h.payload(r.Images)
 		}
 		return out
 	default:

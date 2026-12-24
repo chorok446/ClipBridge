@@ -38,7 +38,7 @@ struct Panel: View {
         .alert("등록된 모든 기기를 해제할까요?",isPresented:$model.revoke){
             Button("취소",role:.cancel){}
             Button("모두 해제",role:.destructive){model.command("revoke")}
-        } message: {Text("공유 중인 텍스트도 지워집니다. 기기마다 다시 연결해야 합니다.")}
+        } message: {Text("공유 중인 항목도 지워집니다. 기기마다 다시 연결해야 합니다.")}
     }
 
     @ViewBuilder var setup: some View {
@@ -59,7 +59,7 @@ struct Panel: View {
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(model.code.isEmpty || model.host.isEmpty)
         }
         Divider()
-        Label("최근 텍스트 한 건만 허브 메모리에 2분간 유지합니다.",systemImage:"clock")
+        Label("최근 텍스트나 이미지 한 건만 허브 메모리에 2분간 유지합니다.",systemImage:"clock")
         Label("자동 공유는 앱을 켤 때마다 직접 선택합니다.",systemImage:"hand.raised")
     }
 

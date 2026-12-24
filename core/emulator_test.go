@@ -38,6 +38,14 @@ func TestEmulatorHub(t *testing.T) {
 		switch strings.TrimSpace(string(b)) {
 		case "invite":
 			write("code", h.invite())
+		case "image":
+			out := h.handle(Request{Op: "get", Images: true}, true)
+			if len(out.Image) > 0 {
+				write("received.img", string(out.Image))
+				write("reply", "image "+out.ID)
+			} else {
+				write("reply", "no image")
+			}
 		case "check":
 			out := h.handle(Request{Op: "get"}, true)
 			write("reply", out.Text+"|"+out.ID+"|"+out.Error)

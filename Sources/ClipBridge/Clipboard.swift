@@ -16,10 +16,23 @@ enum Clipboard {
         return text
     }
 
-    @discardableResult static func write(_ text: String, to board: NSPasteboard) -> Bool {
+    @discardableResult static func write(_ text: String, image: Data? = nil, to board: NSPasteboard) -> Bool {
         let item = NSPasteboardItem()
         item.setString("1", forType: source)
-        item.setString(text, forType: .string)
+        if let image {
+            guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
+                  let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
+                  (1...8192).contains(w), (1...8192).contains(h), w*h <= 13_000_000,
+                  let type = CGImageSourceGetType(source) as String?, ["public.png","public.jpeg"].contains(type),
+                  let cg = CGImageSourceCreateImageAtIndex(source,0,nil),
+                  let tiff = NSBitmapImageRep(cgImage: cg).tiffRepresentation else { return false }
+            item.setData(image, forType: .init(type))
+            item.setData(tiff, forType: .tiff)
+        } else {
+            guard !text.isEmpty else { return false }
+            item.setString(text, forType: .string)
+        }
         board.clearContents()
         return board.writeObjects([item])
     }

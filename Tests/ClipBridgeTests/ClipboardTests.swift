@@ -31,4 +31,17 @@ private func checkBoard(_ check: (Bool) -> Void) {
     board.clearContents()
     board.setString(String(repeating:"한",count:22000),forType:.string)
     check(Clipboard.text(board) == nil)
+    let pixel = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 3,
+        bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    for kind in [NSBitmapImageRep.FileType.png, .jpeg] {
+        let data = pixel.representation(using: kind, properties: [:])!
+        check(Clipboard.write("", image: data, to: board))
+        check(board.data(forType: kind == .png ? .png : .init("public.jpeg")) == data)
+        check(NSImage(pasteboard: board)?.representations.first?.pixelsWide == 4)
+        check(board.data(forType: .tiff) != nil && Clipboard.text(board) == nil)
+        let old = board.changeCount
+        check(!Clipboard.write("", image: Data([0,1,2]), to: board))
+        check(board.changeCount == old)
+    }
 }
