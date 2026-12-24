@@ -121,6 +121,7 @@ var english = map[string]string{
 	"전송 중단": "Transfer interrupted",
 
 	// Windows app
+	"연결되지 않음": "Not connected",
 	"지원하지 않는 클립보드 이미지 형식입니다": "Unsupported clipboard image format",
 	"켜짐":               "on",
 	"꺼짐":               "off",

@@ -59,6 +59,8 @@ var (
 	previous                  uintptr
 	instance, window, appIcon uintptr
 	updateVersion             string
+	trayIcons                 [2]uintptr // connected, not connected
+	taskbarCreated            uint32
 
 	msg                                             message
 	enabled, connected, sending, trayReady, exiting bool
@@ -242,18 +244,39 @@ func writeDword(subkey, name string, data uint32) bool {
 	return w == 0
 }
 
-func setupTray() {
-	var nid notifyIconData
+// trayData describes the icon for the current state: gray while the hub is unreachable.
+func trayData() notifyIconData {
+	nid := notifyIconData{Wnd: window, ID: 1, Flags: nifMessage | nifIcon | nifTip, CallbackMessage: wmTray}
 	nid.Size = uint32(unsafe.Sizeof(nid))
-	nid.Wnd = window
-	nid.ID = 1
-	nid.Flags = nifMessage | nifIcon | nifTip
-	nid.CallbackMessage = wmTray
-	nid.Icon = appIcon
-	tip, _ := syscall.UTF16FromString("ClipBridge")
-	copy(nid.Tip[:], tip)
+	nid.Icon = trayIcons[0]
+	state := core.T("연결되지 않음")
+	if connected && online {
+		state = fmt.Sprintf(core.T("%s에 연결됨"), hubTitle()) + "\n" + sharingSummary()
+	} else {
+		nid.Icon = trayIcons[1]
+		if connected {
+			state = core.T("허브에 연결할 수 없습니다")
+		}
+	}
+	copy(nid.Tip[:127], syscall.StringToUTF16("ClipBridge\n"+state))
+	return nid
+}
+
+func sharingSummary() string {
+	return core.T([]string{"자동 공유 꺼짐", "자동 받기 켜짐", "자동 보내기와 받기 켜짐", "자동 보내기 켜짐"}[sharingMode()])
+}
+
+func setupTray() {
+	nid := trayData()
 	ok, _, _ := notifyIcon.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 	trayReady = ok != 0
+}
+
+func updateTray() {
+	if trayReady {
+		nid := trayData()
+		notifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+	}
 }
 
 func removeTray() {
@@ -320,29 +343,34 @@ func showTrayMenu() {
 		return
 	}
 	defer destroyMenu.Call(menu)
-	addItem := func(id uintptr, text string) {
+	add := func(id, flags uintptr, text string) {
 		t := str(text)
-		appendMenu.Call(menu, 0, id, uintptr(unsafe.Pointer(t)))
+		appendMenu.Call(menu, flags, id, uintptr(unsafe.Pointer(t)))
 		runtime.KeepAlive(t)
 	}
-	addItem(cmdOpen, core.T("ClipBridge 열기"))
+	separator := func() { appendMenu.Call(menu, 0x0800, 0, 0) }
+	add(cmdOpen, 0, core.T("ClipBridge 열기"))
+	user.NewProc("SetMenuDefaultItem").Call(menu, cmdOpen, 0)
 	if connected {
-		appendMenu.Call(menu, 0x0800, 0, 0) // MF_SEPARATOR
-		addItem(idSend, core.T("복사본 보내기"))
-		addItem(cmdReceive, core.T("최근 항목 받기"))
-		addItem(cmdRemoteLink, core.T("복사한 링크를 다른 기기에서 열기"))
-		addItem(idSendFile, core.T("파일 보내기"))
-		addItem(idOpenFolder, core.T("받은 파일 폴더 열기"))
+		separator()
+		add(idAutoSend, 8*checkState(sending), core.T("자동 보내기")) // MF_CHECKED
+		add(idReceive, 8*checkState(enabled), core.T("자동 받기"))
+		separator()
+		add(idSend, 0, core.T("복사본 보내기"))
+		add(cmdReceive, 0, core.T("최근 항목 받기"))
+		add(cmdRemoteLink, 0, core.T("복사한 링크를 다른 기기에서 열기"))
+		add(idSendFile, 0, core.T("파일 보내기"))
+		add(idOpenFolder, 0, core.T("받은 파일 폴더 열기"))
 	}
-	appendMenu.Call(menu, 0x0800, 0, 0)
+	separator()
 	if updateVersion != "" {
-		addItem(idUpdate, fmt.Sprintf(core.T("새 버전 %s 설치"), updateVersion))
+		add(idUpdate, 0, fmt.Sprintf(core.T("새 버전 %s 설치"), updateVersion))
 	} else {
-		addItem(idUpdate, core.T("업데이트 확인"))
+		add(idUpdate, 0, core.T("업데이트 확인"))
 	}
-	addItem(cmdQuit, core.T("앱 종료"))
+	add(cmdQuit, 0, core.T("앱 종료"))
 	foreground.Call(window)
-	trackMenu.Call(menu, 0x0002, uintptr(pt.X), uintptr(pt.Y), 0, window, 0)
+	trackMenu.Call(menu, 0x0022, uintptr(pt.X), uintptr(pt.Y), 0, window, 0) // RIGHTBUTTON | BOTTOMALIGN
 	post.Call(window, 0, 0, 0)
 }
 
@@ -662,6 +690,10 @@ func apply(e core.Event, automatic bool) {
 	previous, _, _ = seq.Call()
 }
 func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
+	if msg == taskbarCreated && msg != 0 { // Explorer restarted and forgot the icon.
+		setupTray()
+		return 0
+	}
 	switch msg {
 	case notify:
 		var e core.Event
@@ -724,6 +756,7 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		refresh()
 	case 0x02e0: // WM_DPICHANGED
 		dpi = int(w & 0xffff)
+		loadTrayIcons()
 		area := *(*rect)(pointer(l))
 		user.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(area.L), uintptr(area.T), uintptr(area.R-area.L), uintptr(area.B-area.T), 0x0014)
 		fitScreen()

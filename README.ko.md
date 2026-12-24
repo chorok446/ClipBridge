@@ -130,6 +130,7 @@ Go 표준 라이브러리로 허브와 Windows 앱을, SwiftPM과 SwiftUI로 Mac
 ```
 
 - Go 1.24 이상, JDK 21, Kotlin 2.1.20, Android SDK Platform 36 및 Build Tools 36.0.0, macOS Command Line Tools가 필요합니다. SDK 경로는 `ANDROID_HOME`으로 지정합니다. `.tooling` 폴더에 넣은 도구가 있으면 먼저 사용합니다.
+- 아이콘 모양을 바꾸면 Mac에서 `go run ./script/icon`을 실행해 Windows와 Mac용 파일을 다시 만듭니다.
 - 버전은 `core/VERSION` 한 곳에서 관리합니다. Android versionCode도 이 값으로 계산합니다.
 - 앱을 열지 않고 빌드하려면 `./script/build_and_run.sh --build-only`를 사용합니다. 기본 실행과 검증 실행은 이 작업 폴더에서 실행 중인 앱을 재시작합니다.
 - Android 서명 키가 없으면 `.tooling/android-dev.jks`를 새로 만듭니다. 직접 빌드한 APK는 서명이 달라 릴리스 APK 위에 덮어 설치할 수 없습니다. 배포에 쓰는 키와 비밀번호 파일은 공개하지 말고 따로 백업하세요.

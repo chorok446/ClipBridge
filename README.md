@@ -101,6 +101,7 @@ You need Go 1.24 or later, JDK 21, Kotlin 2.1.20, Android SDK Platform 36 with B
 ```
 
 - Messages are written in Korean with an English counterpart: in `core/lang.go` for the hub and Windows, and as `tr("한국어", "English")` for Mac and Android. A test fails if one is missing.
+- `go run ./script/icon` redraws the Windows and Mac icons on a Mac after a design change.
 - `core/VERSION` is the only place that sets the version.
 - `script/android.sh` creates a signing key in `.tooling` if none exists. An APK you build yourself cannot be installed over the release APK. Never publish the key.
 - Work on `feature/*` or `fix/*` branches and open a pull request to `main`. CI checks all three platforms.

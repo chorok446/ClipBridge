@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -51,15 +53,7 @@ func TestScreens(t *testing.T) {
 			}
 			user.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
 		}
-		picture := capture(t)
-		f, err := os.Create(filepath.Join(dir, name+".png"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		if err := png.Encode(f, picture); err != nil {
-			t.Fatal(err)
-		}
+		save(t, dir, name, capture(t))
 		shots++
 	}
 	setLook := func(english, night bool, scale, height int) {
@@ -68,6 +62,20 @@ func TestScreens(t *testing.T) {
 		resize(0x02ca0000)
 		layout()
 	}
+	for i, icon := range append(trayIcons[:], appIcon) {
+		if icon == 0 {
+			t.Fatalf("icon %d missing from the resources", i)
+		}
+	}
+	connected, online = true, true
+	if tip := syscall.UTF16ToString(trayTip()); !strings.Contains(tip, "연결됨") {
+		t.Fatalf("tray tip %q", tip)
+	}
+	online = false
+	if nid := trayData(); nid.Icon != trayIcons[1] {
+		t.Fatal("tray must show the gray icon while the hub is unreachable")
+	}
+	connected, online = false, true
 	setLook(false, false, 96, clientMax)
 	snap("pair-ko")
 	mode("192.168.0.10", 2)
@@ -96,14 +104,61 @@ func TestScreens(t *testing.T) {
 	setStatus(core.T("허브에 연결할 수 없습니다. IP와 네트워크를 확인하세요"))
 	updateHistory(nil)
 	snap("lost-ko")
+	online = true
+	for _, night := range []bool{false, true} {
+		setLook(night, night, 96, clientMax)
+		name := map[bool]string{false: "tray-menu-ko", true: "tray-menu-en-dark"}[night]
+		snapMenu(t, dir, name)
+	}
 	if shots != 6 {
 		t.Fatal("missing screens")
 	}
 }
 
+func trayTip() []uint16 { nid := trayData(); return nid.Tip[:] }
+
+func save(t *testing.T, dir, name string, picture image.Image) {
+	t.Helper()
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, picture); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// snapMenu opens the real tray menu, photographs it from a timer and closes it.
+func snapMenu(t *testing.T, dir, name string) {
+	t.Helper()
+	var picture image.Image
+	user.NewProc("SetTimer").Call(window, 99, 500, syscall.NewCallback(func(hwnd, msg, id, now uintptr) uintptr {
+		user.NewProc("KillTimer").Call(hwnd, id)
+		class := str("#32768")
+		if menu, _, _ := user.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(class)), 0); menu != 0 {
+			var r rect
+			user.NewProc("GetWindowRect").Call(menu, uintptr(unsafe.Pointer(&r)))
+			picture = grab(t, menu, int(r.R-r.L), int(r.B-r.T), 2)
+		}
+		runtime.KeepAlive(class)
+		user.NewProc("EndMenu").Call()
+		return 0
+	}))
+	showTrayMenu()
+	if picture == nil {
+		t.Fatal("tray menu did not open")
+	}
+	save(t, dir, name, picture)
+}
+
 func capture(t *testing.T) image.Image {
 	t.Helper()
-	w, h := int(s(clientW)), int(s(clientH))
+	return grab(t, window, int(s(clientW)), int(s(clientH)), 3) // CLIENTONLY | RENDERFULLCONTENT
+}
+
+func grab(t *testing.T, target uintptr, w, h int, flags uintptr) image.Image {
+	t.Helper()
 	screen, _, _ := user.NewProc("GetDC").Call(0)
 	defer user.NewProc("ReleaseDC").Call(0, screen)
 	dc, _, _ := gdi.NewProc("CreateCompatibleDC").Call(screen)
@@ -111,7 +166,7 @@ func capture(t *testing.T) image.Image {
 	bitmap, _, _ := gdi.NewProc("CreateCompatibleBitmap").Call(screen, uintptr(w), uintptr(h))
 	defer gdi.NewProc("DeleteObject").Call(bitmap)
 	gdi.NewProc("SelectObject").Call(dc, bitmap)
-	if ok, _, _ := user.NewProc("PrintWindow").Call(window, dc, 3); ok == 0 { // CLIENTONLY | RENDERFULLCONTENT
+	if ok, _, _ := user.NewProc("PrintWindow").Call(target, dc, flags); ok == 0 {
 		t.Fatal("PrintWindow")
 	}
 	head := struct {

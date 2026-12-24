@@ -51,17 +51,6 @@ const (
 	idBack       = 21
 	idKeepOpen   = 22
 	idFirstItem  = 1000
-
-	glyphBack     = "\uE72B"
-	glyphSettings = "\uE713"
-	glyphUp       = "\uE74A"
-	glyphFile     = "\uE8A5"
-	glyphLink     = "\uE71B"
-	glyphImage    = "\uE91B"
-	glyphText     = "\uE8E4"
-	glyphOpen     = "\uE8A7"
-	glyphSave     = "\uE896"
-	glyphDown     = "\uE70D"
 )
 
 type rect struct{ L, T, R, B int32 }
@@ -81,7 +70,7 @@ var (
 	dark     bool
 	dpi      = 96
 	clientH  = clientMax // Shrinks with the screen; the history list gives way.
-	fonts    = map[[3]int]uintptr{}
+	fonts    = map[[2]int]uintptr{}
 	brushes  []uintptr
 	bgBrush  uintptr
 	boxBrush uintptr
@@ -100,6 +89,7 @@ var (
 	list            uintptr
 	listProc        uintptr
 	historyItems    []core.HistoryItem
+	wheel           int // Unused part of a mouse wheel turn
 	deviceItems     []core.DeviceInfo
 	listProcPointer = syscall.NewCallback(listHandler)
 )
@@ -107,7 +97,7 @@ var (
 type button struct {
 	id, page, style int
 	x, y, w, h      int // A negative y counts from the bottom edge.
-	glyph           string
+	glyph           glyph
 	text            func() string
 	on              func() bool
 	handle          uintptr
@@ -118,21 +108,17 @@ func s(n int) int32 { return int32(n * dpi / 96) }
 func argb(c uint32) uintptr     { return uintptr(0xff000000 | c) }
 func colorref(c uint32) uintptr { return uintptr(c>>16&0xff | c&0xff00 | c&0xff<<16) }
 
-func font(size, weight int, icons bool) uintptr {
-	key := [3]int{size, weight, 0}
+func font(size, weight int) uintptr {
+	key := [2]int{size, weight}
 	face := "Segoe UI"
 	if !core.English {
 		face = "Malgun Gothic"
-	}
-	if icons {
-		key[2] = 1
-		face = "Segoe MDL2 Assets"
 	}
 	if f := fonts[key]; f != 0 {
 		return f
 	}
 	name := str(face)
-	f, _, _ := gdi.NewProc("CreateFontW").Call(uintptr(-s(size)), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(name)))
+	f, _, _ := gdi.NewProc("CreateFontW").Call(uintptr(-s(size)), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(name))) // 5: ClearType. Natural widths (6) smear bold Korean.
 	runtime.KeepAlive(name)
 	fonts[key] = f
 	return f
@@ -188,6 +174,28 @@ func (c canvas) round(x, y, w, h, radius int32, color uint32, width int32) {
 		gdip.NewProc("GdipDrawPath").Call(c.graphics, tool, path)
 		gdip.NewProc("GdipDeletePen").Call(tool)
 	}
+	gdip.NewProc("GdipDeletePath").Call(path)
+}
+
+// icon draws a line icon in a size×size square centered in the given box.
+func (c canvas) icon(g glyph, x, y, w, h, size int32, color uint32) {
+	var path, pen uintptr
+	gdip.NewProc("GdipCreatePath").Call(0, uintptr(unsafe.Pointer(&path)))
+	scale := float32(size) / 24
+	left, top := float32(x)+float32(w-size)/2, float32(y)+float32(h-size)/2
+	for _, stroke := range g {
+		points := make([]float32, len(stroke))
+		for i := 0; i < len(stroke); i += 2 {
+			points[i], points[i+1] = left+stroke[i]*scale, top+stroke[i+1]*scale
+		}
+		gdip.NewProc("GdipStartPathFigure").Call(path)
+		gdip.NewProc("GdipAddPathLine2").Call(path, uintptr(unsafe.Pointer(&points[0])), uintptr(len(points)/2))
+	}
+	gdip.NewProc("GdipCreatePen1").Call(argb(color), uintptr(math.Float32bits(1.8*scale)), 2, uintptr(unsafe.Pointer(&pen)))
+	gdip.NewProc("GdipSetPenLineCap197819").Call(pen, 2, 2, 2) // Round ends and corners
+	gdip.NewProc("GdipSetPenLineJoin").Call(pen, 2)
+	gdip.NewProc("GdipDrawPath").Call(c.graphics, pen, path)
+	gdip.NewProc("GdipDeletePen").Call(pen)
 	gdip.NewProc("GdipDeletePath").Call(path)
 }
 
@@ -258,8 +266,8 @@ func buildControls() {
 	for _, b := range buttons {
 		b.handle = child("BUTTON", b.text(), tabStop|0x0b, b.id) // BS_OWNERDRAW
 		if b.id == idHistClear {
-			// OWNERDRAWFIXED | HASSTRINGS | NOTIFY | NOINTEGRALHEIGHT | VSCROLL
-			list = child("LISTBOX", core.T("최근 공유"), tabStop|0x00200000|0x0151, idHistoryBox)
+			// OWNERDRAWFIXED | HASSTRINGS | NOTIFY | NOINTEGRALHEIGHT. Rows show the scroll position.
+			list = child("LISTBOX", core.T("최근 공유"), tabStop|0x0151, idHistoryBox)
 			listProc, _, _ = user.NewProc("SetWindowLongPtrW").Call(list, ^uintptr(3), listProcPointer)
 		}
 	}
@@ -300,7 +308,7 @@ func layout() {
 	place(ipBox, 40, 176, 400, 26)
 	place(codeBox, 40, 266, 400, 26)
 	for _, w := range []uintptr{ipBox, codeBox} {
-		send.Call(w, wmSetFont, font(16, 400, false), 0)
+		send.Call(w, wmSetFont, font(16, 400), 0)
 	}
 	place(list, 24, 406, 432, clientH-468)
 	send.Call(list, 0x01a0, 0, uintptr(s(61))) // LB_SETITEMHEIGHT
@@ -330,6 +338,7 @@ func refresh() {
 	visible(codeBox, page == pagePair)
 	visible(list, page == pageHome && len(historyItems) > 0)
 	user.NewProc("RedrawWindow").Call(window, 0, 0, 0x0085) // INVALIDATE | ERASE | ALLCHILDREN
+	updateTray()
 }
 
 func open(next int) {
@@ -378,7 +387,7 @@ func paintWindow(target uintptr) {
 	paintInto(target, s(clientW), s(clientH), func(c canvas) {
 		c.fill(0, 0, s(clientW), s(clientH), theme.bg)
 		text := func(value string, x, y, w, h, size, weight int, color uint32, format uintptr) {
-			c.text(value, s(x), s(y), s(w), s(h), font(size, weight, false), color, format)
+			c.text(value, s(x), s(y), s(w), s(h), font(size, weight), color, format)
 		}
 		row := func(title, note string, y int, color, muted uint32) {
 			if note == "" {
@@ -503,33 +512,33 @@ func drawButton(b *button, d *drawItem) {
 		switch b.style {
 		case stylePrimary, styleSoft, styleDanger:
 			c.round(0, 0, w-1, h-1, s(12), face, 0)
-			f := font(15, 700, false)
-			if b.glyph == "" {
+			f := font(15, 700)
+			if b.glyph == nil {
 				c.text(label, s(6), 0, w-s(12), h, f, ink, alignCenter)
 				break
 			}
 			total := s(26) + min(textWidth(c.dc, label, f), w-s(44))
 			x := (w - total) / 2
-			c.text(b.glyph, x, 0, s(18), h, font(16, 400, true), ink, alignCenter)
+			c.icon(b.glyph, x-s(1), 0, s(20), h, s(20), ink)
 			c.text(label, x+s(26), 0, total-s(26)+s(2), h, f, ink, alignLeft)
 		case styleIcon:
 			if pressed {
 				c.round(0, 0, w-1, h-1, s(12), face, 0)
 			}
-			c.text(b.glyph, 0, 0, w, h, font(18, 400, true), ink, alignCenter)
+			c.icon(b.glyph, 0, 0, w, h, s(22), ink)
 		case styleLink:
-			c.text(label, 0, 0, w, h, font(14, 600, false), ink, alignLeft|2)
+			c.text(label, 0, 0, w, h, font(14, 600), ink, alignLeft|2)
 		case styleTarget:
 			lead := core.T("파일과 링크 받을 기기") + "  "
-			f := font(14, 400, false)
+			f := font(14, 400)
 			x := s(4)
 			n := textWidth(c.dc, lead, f)
 			c.text(lead, x, 0, n+s(2), h, f, theme.muted, alignLeft)
-			bold := font(14, 700, false)
+			bold := font(14, 700)
 			name := targetName()
 			m := min(textWidth(c.dc, name, bold)+s(2), w-x-n-s(26))
 			c.text(name, x+n, 0, m, h, bold, theme.ink, alignLeft)
-			c.text(glyphDown, x+n+m+s(4), 0, s(16), h, font(10, 400, true), theme.ink, alignCenter)
+			c.icon(glyphDown, x+n+m+s(3), s(1), s(16), h, s(16), theme.ink)
 		case styleToggle, styleSlabToggle:
 			drawToggle(c, w, h, b.on(), b.style == styleSlabToggle, ground, ink)
 		}
@@ -603,23 +612,38 @@ func drawHistory(d *drawItem) {
 		if d.State&0x10 != 0 && d.State&0x200 == 0 {
 			c.round(s(1), s(3), w-s(3), h-s(6), s(10), theme.accent, max(1, s(1)))
 		}
-		glyph := map[string]string{"link": glyphLink, "image": glyphImage, "file": glyphFile}[it.Kind]
-		if glyph == "" {
-			glyph = glyphText
+		kind := map[string]glyph{"link": glyphLink, "image": glyphImage, "file": glyphFile}[it.Kind]
+		if kind == nil {
+			kind = glyphText
 		}
 		c.round(s(6), (h-s(36))/2, s(36), s(36), s(10), theme.soft, 0)
-		c.text(glyph, s(6), 0, s(36), h, font(16, 400, true), theme.accent, alignCenter)
+		c.icon(kind, s(6), 0, s(36), h, s(20), theme.accent)
 		wide := w - s(56) - s(48)
-		c.text(it.Preview, s(56), s(9), wide, s(22), font(15, 400, false), theme.ink, alignLeft)
-		c.text(source(it)+" · "+ago(it.At), s(56), s(31), wide, s(20), font(13, 400, false), theme.muted, alignLeft)
-		if action := map[bool]string{true: glyphSave, false: ""}[it.Kind == "file"]; action != "" || it.URL != "" {
-			if action == "" {
-				action = glyphOpen
-			}
-			c.text(action, w-s(44), 0, s(40), h, font(16, 400, true), theme.accent, alignCenter)
+		c.text(it.Preview, s(56), s(9), wide, s(22), font(15, 400), theme.ink, alignLeft)
+		c.text(source(it)+" · "+ago(it.At), s(56), s(31), wide, s(20), font(13, 400), theme.muted, alignLeft)
+		if it.Kind == "file" {
+			c.icon(glyphSave, w-s(48), 0, s(36), h, s(20), theme.accent)
+		} else if it.URL != "" {
+			c.icon(glyphOpen, w-s(48), 0, s(36), h, s(20), theme.accent)
 		}
+		drawThumb(c, d.Rect.T, w, h)
 	})
 	gdi.NewProc("SetViewportOrgEx").Call(d.DC, 0, 0, 0)
+}
+
+// drawThumb paints the part of a slim scroll position mark that crosses one row.
+func drawThumb(c canvas, top, w, h int32) {
+	var area rect
+	user.NewProc("GetClientRect").Call(list, uintptr(unsafe.Pointer(&area)))
+	total := int32(len(historyItems)) * h
+	if area.B <= 0 || total <= area.B {
+		return
+	}
+	first, _, _ := send.Call(list, 0x018e, 0, 0) // LB_GETTOPINDEX
+	length := area.B * area.B / total
+	start := (area.B - length) * int32(first) * h / (total - area.B)
+	start = min(start, area.B-length)
+	c.round(w-s(4), start-top, s(4), length, s(2), blend(theme.bg, theme.muted, 45), 0)
 }
 
 func updateHistory(items []core.HistoryItem) {
@@ -658,7 +682,21 @@ func activate(i int, arrow bool) {
 }
 
 func listHandler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
-	r, _, _ := user.NewProc("CallWindowProcW").Call(listProc, hwnd, uintptr(msg), w, l)
+	first, _, _ := user.NewProc("CallWindowProcW").Call(listProc, hwnd, 0x018e, 0, 0)
+	var r uintptr
+	if msg == 0x020a { // WM_MOUSEWHEEL
+		wheel += int(int16(w >> 16 & 0xffff))
+		steps := wheel / 60
+		wheel -= steps * 60
+		send.Call(hwnd, 0x0197, uintptr(max(0, int(first)-steps)), 0) // LB_SETTOPINDEX
+	} else {
+		r, _, _ = user.NewProc("CallWindowProcW").Call(listProc, hwnd, uintptr(msg), w, l)
+	}
+	if msg == 0x020a || msg == 0x0100 { // The mark moves, so every row changes.
+		if now, _, _ := user.NewProc("CallWindowProcW").Call(listProc, hwnd, 0x018e, 0, 0); now != first {
+			user.NewProc("InvalidateRect").Call(hwnd, 0, 0)
+		}
+	}
 	if msg == wmLButtonUp {
 		at, _, _ := send.Call(hwnd, 0x01a9, 0, l) // LB_ITEMFROMPOINT
 		var area rect
@@ -713,6 +751,7 @@ func setTheme() {
 	bgBrush, _, _ = gdi.NewProc("CreateSolidBrush").Call(colorref(theme.bg))
 	boxBrush, _, _ = gdi.NewProc("CreateSolidBrush").Call(colorref(theme.soft))
 	brushes = []uintptr{bgBrush, boxBrush}
+	themeMenus()
 	value := uint32(checkState(dark))
 	dwm.NewProc("DwmSetWindowAttribute").Call(window, 20, uintptr(unsafe.Pointer(&value)), 4)
 	name := str(listTheme)
@@ -735,11 +774,55 @@ func startGraphics() {
 	core.English = lang&0x3ff != 0x12 // LANG_KOREAN
 }
 
+// loadIcon reads an icon drawn by script/icon at the size Windows asks for.
+func loadIcon(id, metric uintptr) uintptr {
+	size, _, _ := user.NewProc("GetSystemMetrics").Call(metric)
+	if get := user.NewProc("GetSystemMetricsForDpi"); get.Find() == nil {
+		size, _, _ = get.Call(metric, uintptr(dpi))
+	}
+	icon, _, _ := user.NewProc("LoadImageW").Call(instance, id, 1, size, size, 0)
+	return icon
+}
+
+func loadTrayIcons() {
+	for i := range trayIcons {
+		if old := trayIcons[i]; old != 0 {
+			user.NewProc("DestroyIcon").Call(old)
+		}
+		trayIcons[i] = loadIcon(uintptr(i+1), 49) // SM_CXSMICON
+	}
+}
+
+// Menus follow the app theme through two unnamed uxtheme functions, available
+// since Windows 10 1903. Older versions keep the light menu.
+func themeMenus() {
+	var major, minor, build uint32
+	syscall.NewLazyDLL("ntdll.dll").NewProc("RtlGetNtVersionNumbers").Call(uintptr(unsafe.Pointer(&major)), uintptr(unsafe.Pointer(&minor)), uintptr(unsafe.Pointer(&build)))
+	if build&0xffff < 18362 {
+		return
+	}
+	library := syscall.NewLazyDLL("uxtheme.dll")
+	if library.Load() != nil {
+		return
+	}
+	find := kernel.NewProc("GetProcAddress")
+	mode := uintptr(3) // Force light
+	if dark {
+		mode = 2 // Force dark
+	}
+	if set, _, _ := find.Call(library.Handle(), 135); set != 0 {
+		syscall.SyscallN(set, mode)
+	}
+	if flush, _, _ := find.Call(library.Handle(), 136); flush != 0 {
+		syscall.SyscallN(flush)
+	}
+}
+
 func openWindow() bool {
 	cursor, _, _ := user.NewProc("LoadCursorW").Call(0, 32512)
-	appIcon, _, _ = user.NewProc("LoadIconW").Call(0, 32512)
+	appIcon = loadIcon(1, 11) // SM_CXICON
 	name := str("ClipBridge.Native.Window")
-	info := class{Proc: syscall.NewCallback(handler), Instance: instance, Icon: appIcon, SmallIcon: appIcon, Cursor: cursor, Name: name}
+	info := class{Proc: syscall.NewCallback(handler), Instance: instance, Icon: appIcon, SmallIcon: loadIcon(1, 49), Cursor: cursor, Name: name}
 	info.Size = uint32(unsafe.Sizeof(info))
 	if ok, _, _ := user.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&info))); ok == 0 {
 		return false
@@ -754,6 +837,11 @@ func openWindow() bool {
 			dpi = int(n)
 		}
 	}
+	loadTrayIcons()
+	message := str("TaskbarCreated")
+	id, _, _ := user.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(message)))
+	runtime.KeepAlive(message)
+	taskbarCreated = uint32(id)
 	fitScreen()
 	resize(style)
 	buildControls()
