@@ -92,7 +92,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   release:
-    name: Publish private release
+    name: Publish release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [android, windows, mac]
     runs-on: ubuntu-latest
@@ -100,6 +100,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: source
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
@@ -111,11 +115,12 @@ jobs:
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$tag" == "v$(tr -d '[:space:]' < source/core/VERSION)" ]]
           draft=$(gh api "repos/$GH_REPO/releases" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.[] | select(.draft and .tag_name==$tag and .target_commitish==$sha)')
           asset=$(jq -er '.assets[] | select(.name=="ClipBridge.apk").id' <<<"$draft")
           gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$asset" > ClipBridge.apk
           signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$signer" verify --print-certs ClipBridge.apk | grep -Fi 'certificate SHA-256 digest: 8d220f4293192f47bd421cc0b7d2b1648392d58d42b21799f2dacc698637c0d2'
           sha256sum ClipBridge.apk ClipBridge.exe ClipBridge-macOS.zip > SHA256SUMS.txt
-          gh release upload "$tag" ClipBridge.exe ClipBridge-macOS.zip SHA256SUMS.txt --clobber
+          gh release upload "$tag" ClipBridge.exe ClipBridge-macOS.zip SHA256SUMS.txt source/LICENSE source/THIRD_PARTY_NOTICES.txt --clobber
           gh release edit "$tag" --draft=false --latest

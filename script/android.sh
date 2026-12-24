@@ -12,11 +12,15 @@ OUT="$PWD/.build/android"
 mkdir -p "$OUT" .tooling dist
 WORK=$(mktemp -d "$OUT/build.XXXXXX")
 "$BT/aapt2" compile --dir android/res -o "$WORK/res.zip"
-"$BT/aapt2" link --manifest android/AndroidManifest.xml -I "$API" -o "$WORK/unsigned.apk" "$WORK/res.zip"
+VERSION="$(tr -d '[:space:]' < core/VERSION)"
+IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+"$BT/aapt2" link --version-name "$VERSION" --version-code $((MAJOR * 10000 + MINOR * 100 + PATCH)) --manifest android/AndroidManifest.xml -I "$API" -o "$WORK/unsigned.apk" "$WORK/res.zip"
 "$KOTLINC" -jvm-target 11 -no-reflect -include-runtime -classpath "$API" \
   -d "$WORK/app.jar" android/src/kr/clipbridge/*.kt
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 29 --lib "$API" --output "$WORK" "$WORK/app.jar"
-(cd "$WORK" && zip -q unsigned.apk classes*.dex)
+mkdir -p "$WORK/assets"
+cp LICENSE THIRD_PARTY_NOTICES.txt "$WORK/assets/"
+(cd "$WORK" && zip -q unsigned.apk classes*.dex assets/*)
 "$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 # Keep the personal development signing key local, separate from distributable files.
 umask 077

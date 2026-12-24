@@ -1,113 +1,101 @@
-# ClipBridge 0.4
+# ClipBridge
 
-Mac mini에서 실행하는 개인용 클립보드·링크·파일 공유 앱입니다. 집에서는 같은 공유기, 밖에서는 집 내부망으로 연결되는 기존 WireGuard를 사용합니다. NAS에 클립보드 데이터를 저장하지 않습니다.
+**English** · [한국어](README.ko.md)
 
-## 0.4에서 새로 할 수 있는 일
+Share your clipboard, links and files between a Galaxy phone, Macs and Windows PCs without a cloud service. One Mac that stays on acts as the hub. The other devices connect to it over the same network or a VPN such as WireGuard.
 
-| 기능 | 갤럭시 | Mac | Windows |
-| --- | --- | --- | --- |
-| 파일 보내기 (개당 100 MiB) | **공유 → ClipBridge** 또는 앱의 **파일 보내기**. 여러 개 선택 가능 | 창에 끌어 놓기 또는 **파일 보내기…** | 창에 끌어 놓기 또는 **파일 보내기…** |
-| 자동으로 받은 파일 | `다운로드/ClipBridge` | `~/Downloads/ClipBridge` | `다운로드\ClipBridge` |
-| 링크를 다른 기기 브라우저에서 열기 | **복사한 링크 원격 브라우저에서 열기** | **링크 열기** | **링크 열기** |
-| 이미지 복사·붙여넣기 | 보내기와 받기 | 보내기와 받기 | 보내기와 받기 |
-| 최근 공유 기록 | 항목 누르기 | 항목 누르기 | 더블클릭 |
+> This is a personal project with no guaranteed support. It handles your clipboard, uses an Android accessibility service, and has not had an external security audit. Please read the [security model](SECURITY.md#english) first.
+>
+> The app interface is currently Korean only. This guide gives the Korean button names with translations.
 
-- 모든 기기를 **0.4로 함께 업데이트**하세요. 허브인 Mac mini부터 교체합니다. 0.3 기기는 파일과 링크를 받지 못합니다.
-- **전송 대상**은 파일과 링크에 적용됩니다. 텍스트와 이미지는 항상 연결된 모든 기기에 공유합니다.
-- 파일과 링크를 자동으로 받으려면 받는 기기에서 Mac은 **받기만 자동** 이상, Windows는 **자동 받기**, 갤럭시는 **양방향**이 켜져 있어야 합니다. 꺼져 있었다면 10분 안에 **최근 공유 기록**에서 파일을 선택해 받습니다. 링크를 받으면 브라우저가 바로 열립니다.
-- 갤럭시에서 사진을 공유할 때 **이미지 보내기**는 메타데이터를 지운 사본을 클립보드로 보내고, **원본 파일로 보내기**는 촬영 위치를 포함한 원본을 보냅니다.
-- Mac과 Windows는 로그인 시 자동 실행을 지원하고 마지막 공유 방식을 기억합니다. Windows는 창을 닫아도 시스템 트레이에 남습니다.
-
-## 갤럭시에서 복사한 사진을 컴퓨터에 붙여넣기
-
-1. [비공개 릴리스](https://github.com/chorok446/ClipBridge/releases/latest)에서 Mac mini 허브와 사용하는 클라이언트의 최신 버전을 받습니다. **이전 앱을 종료**하고 새 파일로 교체하세요. Android는 기존 앱을 지우지 않고 덮어 설치합니다. 기존 연결 정보는 유지됩니다.
-2. Mac에서는 **받기만 자동** 또는 **양방향 자동**을, Windows에서는 **자동 받기**를 켭니다.
-3. 갤럭시에서 **복사한 사진과 스크린샷도 자동 전송**을 체크합니다. 첫 사용 시 아래 안내에 따라 **자동 공유 설정**에서 보내기만 또는 양방향을 켜세요. 기존 사용자는 텍스트 자동 공유 설정이 유지됩니다.
-4. 갤러리에서 사진이나 스크린샷 한 장을 열어 **클립보드에 복사**를 누릅니다. 전송이 끝나면 이미지 붙여넣기를 지원하는 메모, 문서, 그림판 등에 ⌘V 또는 Ctrl+V로 붙여넣습니다. 스크린샷을 찍기만 하면 전송되지 않습니다.
-5. 복사 동작이 감지되지 않으면 빠른 설정의 **복사본 보내기**를 사용하세요. 앱이 이미지 읽기 권한을 제공하지 않으면 사진에서 **공유 → ClipBridge → 이미지 보내기**를 누릅니다.
-
-갤럭시는 현재 복사하거나 공유한 이미지에 대한 일시적인 읽기 권한만 사용합니다. 위치 등 원본 메타데이터를 포함하지 않도록 다시 인코딩합니다. PNG와 투명 이미지는 PNG, 일반 사진은 JPEG 품질 94를 사용합니다. 긴 변 8,192픽셀, 총 1,300만 픽셀, 전송량 16 MiB 중 한도를 넘는 경우 축소합니다. Mac은 원본 전송 형식과 TIFF를 제공하고 Windows는 CF_DIB와 가능한 경우 PNG를 제공합니다. 구형 앱의 DIB는 투명 부분이 흰색입니다.
-
-휴대폰에서 자동 전송을 켜면 민감한 스크린샷도 전송될 수 있습니다. 개인정보가 담긴 화면을 복사하기 전에는 이미지 자동 전송을 꺼 두세요.
-
-## 처음 연결하기
-
-1. **Mac mini**에서 `ClipBridge.app`을 열고 **Mac mini · 허브 → 허브 시작**을 누릅니다. 창을 닫아도 메뉴 막대의 클립보드 아이콘에서 다시 열 수 있습니다. 앱을 종료하거나 Mac이 잠자면 중계도 중단됩니다.
-2. **기기 추가**를 누릅니다. IP가 여러 개면 공유기에서 Mac mini에 배정된 내부 IPv4를 고릅니다. 접속할 기기 한 대마다 새 코드를 발급합니다. 2분간 한 번만 쓸 수 있고 5회 실패하면 새 코드를 발급해야 합니다.
-3. **Galaxy S25**에 `ClipBridge.apk`를 설치합니다. 기본 카메라로 QR을 스캔해 앱에서 연결을 확인하거나 ClipBridge에서 IP와 코드를 입력합니다. QR이 일반 텍스트로 보이면 직접 입력하세요. 필요하면 빠른 설정 편집에서 **복사본 보내기**와 **복사본 받기**를 추가합니다.
-4. **Windows x64**에서 `ClipBridge.exe`를 실행하고 Mac의 IP와 새 코드를 입력합니다. 창을 닫아도 시스템 트레이에서 계속 실행됩니다. 끝내려면 **완전 종료**를 누릅니다.
-5. **MacBook Air**에서는 같은 앱의 **MacBook · 클라이언트**를 고르고 새 코드로 연결합니다. 배포된 앱은 Apple Silicon 및 macOS 14 이상용입니다. Intel Mac은 해당 컴퓨터에서 다시 빌드해야 합니다.
-
-코드에 들어 있는 구분선은 생략할 수 있습니다. 갤럭시 APK는 로컬 개발 키로 서명했고 Mac 앱은 로컬 서명입니다. Windows 실행 파일에는 배포용 서명이 없습니다. 본인이 빌드한 파일인지 확인하고 보안 경고가 뜨면 운영체제 보호 기능을 일괄 해제하지 마세요.
-
-## 갤럭시 자동 공유 켜기
-
-1. 허브에 연결된 갤럭시에서 **ClipBridge → 자동 공유 설정**을 엽니다. 휴대폰에서 PC로만 보내려면 **보내기만**, 컴퓨터에서 복사한 내용도 휴대폰에서 받으려면 **양방향**을 선택합니다.
-2. 알림을 허용하면 상태와 **자동 공유 중지** 버튼이 표시됩니다. Android 접근성 화면에서 **설치된 앱 → ClipBridge** 서비스를 직접 켭니다. One UI 버전에 따라 메뉴 이름이 다를 수 있습니다. 접근성 바로가기 스위치는 필요 없습니다.
-3. Mac과 Windows에서 아래 표에 맞게 자동 공유를 켭니다. 잠금을 푼 휴대폰에서 일반 텍스트를 길게 눌러 **복사**하고 컴퓨터에서 붙여넣습니다. 반대 방향은 컴퓨터에서 복사 후 휴대폰에 붙여넣습니다.
-4. 자동 공유를 멈추려면 앱 또는 알림에서 **자동 공유 중지**를 누릅니다. 서비스를 아예 해제하려면 Android 접근성 설정에서도 ClipBridge를 끕니다. 이 권한을 쓰지 않아도 기존 빠른 설정과 수동 보내기·받기는 계속 사용할 수 있습니다.
-
-접근성은 Android에서 강한 권한입니다. 이 버전은 복사 버튼과 알림 문구를 판별하고, 해당 문구 자체는 전송하지 않습니다. 화면 전체 조회, 키 입력 수집, 제스처 제어를 요청하지 않습니다. [Android 클립보드 정책](https://developer.android.com/about/versions/10/privacy/changes#clipboard-data)에 따라 복사를 감지하면 **복사본 확인 중** 창이 잠시 포커스를 받아 복사한 내용을 읽습니다. 키보드가 잠시 닫힐 수 있습니다.
-
-일부 앱은 복사 신호를 보내지 않거나 다른 문구를 사용합니다. 짧은 시간에 연속 복사한 항목이나 한글·영어 외의 메뉴는 놓칠 수 있습니다. 안 될 때는 빠른 설정이나 공유 메뉴를 사용하세요. 회사 정책 또는 OS의 설치 제한으로 서비스가 차단된다면 수동 방식으로 사용할 수 있습니다.
-
-## 공유 방식별 설정
-
-| 하고 싶은 일 | 동작 |
+| Device | Requirement |
 | --- | --- |
-| 휴대폰에서 복사해 컴퓨터에서 붙여넣기 | Mac은 **받기만 자동**, Windows는 **자동 받기**를 켭니다. S25에서 **보내기만** 또는 **양방향**을 선택하고 문장이나 URL을 복사합니다. Mac에서 ⌘V, Windows에서 Ctrl+V를 누릅니다. |
-| 갤럭시에서 링크를 바로 보내기 | 앱의 **공유 → ClipBridge → 이 텍스트 보내기**를 누릅니다. |
-| 컴퓨터에서 갤럭시로 보내기 | Mac에서 **양방향 자동**, Windows에서 **자동 보내기**, S25에서 **양방향**을 켭니다. 컴퓨터에서 복사한 뒤 휴대폰에서 붙여넣습니다. |
-| Mac과 Windows에서 양방향으로 복사하기 | Mac은 **양방향 자동**, Windows는 **자동 보내기**와 **자동 받기**를 켭니다. 연결된 후부터 새로 복사한 텍스트를 자동으로 보냅니다. |
-| 자동 수신을 놓쳤을 때 | 마지막 전송 후 2분 이내에 **최근 항목 받기**를 누릅니다. |
+| Hub | One Apple Silicon Mac with macOS 14 or later |
+| Phone | Android 10 or later, designed around the Galaxy S25 |
+| Windows | 64-bit (x64) Windows, optional |
 
-수동 모드에서는 보낼 기기에서 **현재 복사본 보내기**, 받을 기기에서 **최근 항목 받기**를 누릅니다.
+## Features
 
-## 공유 범위와 주의점
+| Feature | Galaxy | Mac | Windows |
+| --- | --- | --- | --- |
+| Copy and paste text and images | Send and receive | Send and receive | Send and receive |
+| Send files, up to 100 MiB each | **Share → ClipBridge**, or **파일 보내기** (Send files) in the app | Drop on the window, or **파일 보내기…** | Drop on the window, or **파일 보내기…** |
+| Where received files go | `Download/ClipBridge` | `~/Downloads/ClipBridge` | `Downloads\ClipBridge` |
+| Open a copied link on another device | **복사한 링크 원격 브라우저에서 열기** | **링크 열기** (Open link) | **링크 열기** |
+| Recent sharing history | Tap an item | Click an item | Double-click an item |
 
-- 일반 텍스트와 URL을 UTF-8 기준 최대 64 KiB까지 공유합니다. 텍스트의 서식은 지원하지 않습니다. 동영상과 문서는 파일로 보냅니다.
-- **최근 항목 받기**는 2분 이내의 마지막 텍스트나 이미지를 가져옵니다. 이와 별도로 허브는 최근 공유 기록 20건을 메모리에 최대 24시간 유지하며, 등록한 모든 기기에서 볼 수 있습니다. **비우기**를 누르거나 허브를 종료하면 지워집니다.
-- 파일은 Mac mini의 `~/Library/Application Support/ClipBridge/spool`에 최대 10분, 합계 1 GiB까지 보관한 뒤 삭제합니다. 한도를 넘으면 오래된 파일부터 지웁니다. 비정상 종료로 남은 파일은 다음에 허브를 시작할 때 지웁니다.
-- 이미 수신한 사진과 글은 각 기기의 클립보드나 클립보드 관리 앱에 남을 수 있습니다.
-- 등록한 모든 기기가 같은 클립보드를 사용합니다. 자동 수신은 로컬 클립보드를 덮어씁니다. 컴퓨터 앱과 갤럭시는 선택한 모드를 기억합니다. 갤럭시는 접근성 서비스가 실행 중일 때 화면 잠금이 풀려 있으면 작동합니다. 수신 전용 모드에서는 컴퓨터가 복사한 내용을 자동으로 보내지 않습니다.
-- 갤럭시 자동 전송은 Android가 민감하다고 표시한 항목, 이미 받은 항목, 4~8자리 숫자 등 인증번호로 보이는 값과 연결 코드를 걸러냅니다. 모든 비밀번호와 인증 코드를 식별할 수는 없습니다. 민감한 작업 전에는 수동으로 전환하세요. 다른 클립보드 동기화 앱을 동시에 켜면 중복 전달될 수 있습니다.
-- 전송은 TLS 1.3을 사용합니다. 처음 연결할 때 서버 인증서 지문 앞 16자와 일회용 숫자 6자리를 대조하고 이후에는 전체 지문과 기기별 토큰으로 확인합니다. 연결 코드와 QR을 다른 사람에게 보내지 마세요.
-- 설정과 인증 정보는 Mac의 `~/Library/Application Support/ClipBridge`, Windows의 `%APPDATA%\ClipBridge`, Android의 앱 전용 저장소에 보관합니다. 별도 키체인 암호화는 적용하지 않았습니다. 기기를 분실하면 허브의 **모든 기기 해제**를 누르고 보유 기기를 다시 등록하세요. **허브 중지**만으로는 등록이 취소되지 않습니다.
+- **전송 대상** (Target device) applies to files and links. Text and images always go to every connected device.
+- To receive automatically, turn on **받기만 자동** (Receive only) or **양방향 자동** (Both ways) on Mac, **자동 받기** (Auto receive) on Windows, or **양방향** (Both ways) on Galaxy. An incoming link opens in the browser immediately.
+- If automatic receiving was off, pick the file from the history within 10 minutes.
+- When sharing a photo from Galaxy, **이미지 보내기** (Send image) sends a copy without metadata to the clipboard. **원본 파일로 보내기** (Send original file) keeps everything, including the location.
 
-## 연결이 안 될 때
+## Getting started
 
-1. Mac mini가 깨어 있고 ClipBridge가 허브로 실행 중인지 확인합니다. 처음에는 같은 집 네트워크에서 시험합니다. 게스트 Wi-Fi에서는 기기 간 통신이 차단될 수 있습니다.
-2. 앱이 사용하는 주소는 사설 IPv4이고 포트는 TCP 48321입니다. 공유기에서 Mac mini에 같은 IP를 할당하면 편합니다. IP가 바뀌면 기기의 연결을 삭제하고 다시 등록합니다.
-3. 외출 중에는 WireGuard에서 Mac mini의 집 IP까지 라우팅되어야 합니다. NAS만 접근되도록 설정했다면 허브까지의 경로도 확인하세요. 공인 인터넷으로 포트를 개방할 필요가 없습니다.
-4. 기존 코드는 새 코드를 발급하는 즉시 만료됩니다. Mac 및 Windows에서 자동 공유를 켜기 전에 수신한 내용은 **최근 항목 받기**로 가져옵니다.
+Download the file for each device from the [latest release](https://github.com/chorok446/ClipBridge/releases/latest).
 
-## 개발 및 검증
+1. **Hub Mac:** Unzip `ClipBridge-macOS.zip` and move the app to **Applications**. Open it, choose **Mac mini · 허브** (Hub), then click **허브 시작** (Start hub). Any Mac works, not only a Mac mini. Sharing stops while the hub is asleep or closed.
+2. Click **기기 추가** (Add device) for each device. The code works once and expires after two minutes.
+3. **Galaxy:** Install `ClipBridge.apk` and scan the QR code with the camera, or enter the hub's IP address and the code.
+4. **Windows:** Run `ClipBridge.exe` and enter the IP address and a new code. Closing the window keeps the app in the system tray. **완전 종료** quits it.
+5. **Another Mac:** Open the same app, choose **MacBook · 클라이언트** (Client), and enter a new code.
 
-Go 표준 라이브러리로 허브와 Windows 앱을, SwiftPM과 SwiftUI로 Mac 앱을, Kotlin과 Android SDK로 갤럭시 앱을 빌드합니다. 프로젝트 루트에서 실행합니다.
+The Mac app is not notarized by Apple and the Windows app has no publisher signature, so you will see a warning the first time. Compare the file with `SHA256SUMS.txt` in the release, and do not turn off your system's protection as a whole. You can also build the apps yourself.
+
+### Automatic sharing on Galaxy
+
+1. In the app, open **자동 공유 설정** (Automatic sharing). Choose **보내기만** (Send only) or **양방향** (Both ways).
+2. Allow notifications, then turn on **Accessibility → Installed apps → ClipBridge** in Android settings.
+3. To include images, check **복사한 사진과 스크린샷도 자동 전송** (Also send copied photos and screenshots).
+
+Accessibility is a powerful permission. ClipBridge uses it to recognize copy buttons and "copied" messages. It does not request the full screen contents, record keystrokes or perform gestures. Because [Android restricts clipboard access](https://developer.android.com/about/versions/10/privacy/changes#clipboard-data), a small window appears briefly after you copy.
+
+Some apps do not signal a copy, and menus in languages other than Korean and English may be missed. In that case, use the share menu or the Quick Settings tiles **복사본 보내기** (Send clipboard) and **복사본 받기** (Receive clipboard).
+
+## Updates
+
+The apps check GitHub for new versions. Mac and Windows check shortly after starting and every 6 hours. Galaxy checks when you open the app, and every 12 hours while the automatic sharing service is running. The requests contain no device or clipboard information.
+
+When **새 버전 설치** (Install new version) appears, click it. Mac and Windows replace the app and restart it. Galaxy asks you to allow installs from ClipBridge the first time, and Android may ask you to confirm. If a download is damaged or its signature is invalid, the existing app stays in place.
+
+Versions before 0.4.0 do not have this feature, so install 0.4.0 manually once. When upgrading from 0.3 or earlier, update the hub and all devices together.
+
+## Privacy and limits
+
+- Text is limited to 64 KiB. Images are limited to 16 MiB, 13 megapixels and 8,192 pixels per side, and larger ones are scaled down.
+- The hub keeps the 20 most recent items in memory for up to 24 hours, and every enrolled device can see them. **비우기** (Clear) or quitting the hub removes them.
+- Files stay on the hub's disk for up to 10 minutes, with a 1 GiB total limit. The oldest files are removed first.
+- Items marked sensitive and text that looks like a verification code are skipped when Galaxy sends automatically. This cannot catch every password. Switch to manual sharing before handling sensitive data.
+- If you lose a device, click **모든 기기 해제** (Remove all devices) on the hub and enroll the others again.
+
+## Troubleshooting
+
+1. Make sure the hub Mac is awake and running ClipBridge. Test on the same network first, because guest Wi-Fi often blocks connections between devices.
+2. The hub uses TCP port 48321 on a private IPv4 address. Reserve that address in your router. If it changes, remove the connection and enroll the device again.
+3. Away from home, your VPN must route to the hub's private address. Never forward the port to the internet.
+
+## Development
+
+The hub and Windows app use only the Go standard library. The Mac app uses SwiftUI, and the Android app uses Kotlin with the Android SDK and no Gradle.
+
+You need Go 1.24 or later, JDK 21, Kotlin 2.1.20, Android SDK Platform 36 with Build Tools 36.0.0, and the macOS Command Line Tools. Set `ANDROID_HOME` to your SDK. Tools placed in `.tooling` are used first.
 
 ```sh
-./script/build_and_run.sh --verify
-./script/windows.sh
-./script/android.sh
-./script/check.sh
-./script/package.sh
+./script/build_and_run.sh --build-only  # Mac app
+./script/windows.sh                     # Windows app
+./script/android.sh                     # Android app
+./script/check.sh                       # tests; build the Mac and Windows apps first
+./script/package.sh                     # combined archive in dist/
 ```
 
-- 이 작업 폴더에서는 `.tooling`의 Go, Kotlin과 Android 도구를 사용합니다. 새 환경에서는 Go 1.24 이상, JDK 21, Kotlin 2.1.20, Android SDK Platform 36 및 Build Tools 36.0.0, macOS Command Line Tools가 필요합니다. 표준 SDK 경로는 `ANDROID_HOME`으로 지정합니다.
-- 앱을 열지 않고 빌드하려면 `./script/build_and_run.sh --build-only`를 사용합니다. 기본 실행과 검증 실행은 이 작업 폴더에서 실행 중인 앱을 재시작합니다.
-- APK 업데이트에는 같은 개발 키가 필요합니다. `.tooling/android-dev.jks`와 `.tooling/android-dev.password`는 개인용으로만 보관하세요. 배포 압축 파일에는 포함되지 않습니다.
-- `script/check.sh`는 임시 루프백 포트에서 Go와 Android의 Kotlin 통신 코드를 검사하고 별도의 macOS 테스트 클립보드를 사용합니다. 실기기 테스트를 대신하지는 않습니다. Xcode가 설치되어 있으면 `swift test`로도 Mac 테스트를 실행할 수 있습니다.
+- `core/VERSION` is the only place that sets the version.
+- `script/android.sh` creates a signing key in `.tooling` if none exists. An APK you build yourself cannot be installed over the release APK. Never publish the key.
+- Work on `feature/*` or `fix/*` branches and open a pull request to `main`. CI checks all three platforms.
+- To release, raise `core/VERSION`, merge, and run `./script/release.sh vX.Y.Z` on the Mac that has the signing key. Existing installations are offered the new version as soon as it is published.
 
-### 자동 공유 검증 기록
+Test records and emulator instructions are in the [Korean README](README.ko.md#개발-및-검증).
 
-0.3까지는 Android 16 에뮬레이터와 별도 테스트 허브에서 0.1 → 0.2 → 0.3 업데이트, 텍스트 선택 메뉴, 한글 복사 버튼, 링크 전송, 민감 표시와 숫자 코드 제외, 자동 수신, 중지 및 재시작을 확인했습니다. 별도 앱에서 복사한 PNG와 JPEG가 자동 전송되고 Mac 테스트 클립보드에 색상과 크기가 유지되는지 확인했습니다. 공유 메뉴 전송, 민감 표시 이미지 제외, 이미지 자동 전송을 끈 상태의 텍스트 전송도 확인했습니다. 삼성 One UI 실기기에서는 앱별 복사 신호와 백그라운드 제약을 추가 확인해야 합니다. 0.4의 파일 전송은 허브와 데스크톱 클라이언트 간 100 MiB 왕복, Kotlin 통신 코드의 20 MiB 왕복으로 검사했습니다. Android와 Windows 화면은 실기기 확인이 필요합니다.
+## License
 
-`script/android-check.sh`는 JDK에서 이벤트 문구, 민감한 내용, 복사 시점과 중복 검사를 실행합니다. 별도 기기 연동용 `core/emulator_test.go`는 `emulator` 빌드 태그로만 실행됩니다. `CLIPBRIDGE_PROBE`에 임시 전용 폴더의 절대 경로를 지정하고 `go test -tags emulator -run TestEmulatorHub -timeout 32m ./core`로 시작합니다. 해당 폴더의 `port`와 에뮬레이터의 TCP 48321을 ADB reverse로 연결하고 `code`로 127.0.0.1에 등록합니다. `request` 파일에 invite, send, check, image, clear, done 중 하나를 쓰면 코드 재발급, 합성 문장 전송, reply 파일에 수신 결과 기록, 수신한 이미지를 received.img로 저장, 초기화, 종료를 각각 수행합니다. 개인 기기나 실제 클립보드 데이터에는 사용하지 마세요.
+[MIT](LICENSE). Notices for the bundled Go and Kotlin components are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
-
-## 브랜치와 배포
-
-- 기본 브랜치는 `main`입니다. 작업은 짧은 `feature/*` 또는 `fix/*` 브랜치에서 진행하고 PR의 세 작업이 통과한 뒤 병합합니다. 병합한 작업 브랜치는 자동으로 삭제합니다.
-- PR과 main 푸시에서 Linux의 프로토콜·Android 테스트, Windows의 네이티브 클립보드 테스트, macOS 앱·분리된 테스트 보드 검사를 실행합니다. CI에서 사용하는 Android 임시 서명 키는 배포하지 않습니다.
-- 기존 서명 키가 있는 Mac에서 버전과 Android versionCode를 올려 병합한 뒤 최신 main에서 `./script/release.sh v0.3.0`처럼 아직 쓰지 않은 태그를 지정합니다. 로컬에서 서명한 APK를 비공개 초안에 넣고 태그를 올립니다. Actions가 빌드와 APK 서명을 확인한 뒤 세 파일과 SHA-256 목록을 릴리스에 게시합니다.
-- 릴리스 작업 실패 시 초안을 유지하고 실패 원인을 수정합니다. 이전 데스크톱 버전은 이전 릴리스에서 복원할 수 있습니다. Android에서 다운그레이드 대신 기존 소스를 수정해 더 높은 versionCode로 다시 배포하세요.
+Galaxy, Android, Mac and Windows are trademarks of their respective owners. This project is not affiliated with them.

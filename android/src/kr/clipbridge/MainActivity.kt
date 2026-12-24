@@ -42,6 +42,8 @@ class MainActivity : Activity() {
     private var configure: Button? = null
     private var stop: Button? = null
     private var targetBtn: Button? = null
+    private var updateBtn: Button? = null
+    private var update: Update.Release? = null
     private var historyList: LinearLayout? = null
     private var devices: List<Transfer.DeviceEntry> = emptyList()
     private var targetDeviceId = ""
@@ -55,6 +57,7 @@ class MainActivity : Activity() {
         refreshMode()
         loadHistory(false)
         layout.postDelayed(refresh, 800)
+        if (update == null && System.currentTimeMillis() - lastCheck > 3_600_000) checkUpdate(true)
     }
 
     override fun onPause() {
@@ -79,6 +82,25 @@ class MainActivity : Activity() {
             else -> "공유 방식 변경"
         }
         stop?.visibility = if (mode == AutoPolicy.OFF) View.GONE else View.VISIBLE
+    }
+
+    private fun checkUpdate(quiet: Boolean) {
+        if (!quiet) status.text = "업데이트 확인 중…"
+        Update.check(this) { ok, found ->
+            if (isDestroyed || isFinishing) return@check
+            if (ok) lastCheck = System.currentTimeMillis()
+            update = found
+            showUpdate()
+            if (!quiet) status.text = when {
+                found != null -> "새 버전 ${found.version}을 설치할 수 있습니다."
+                ok -> "최신 버전입니다."
+                else -> "업데이트를 확인하지 못했습니다. 인터넷 연결을 확인하세요."
+            }
+        }
+    }
+
+    private fun showUpdate() {
+        updateBtn?.text = update?.let { "새 버전 ${it.version} 설치" } ?: "업데이트 확인 · 현재 ${Update.current(this)}"
     }
 
     private fun chooseTargetDevice() {
@@ -275,6 +297,7 @@ class MainActivity : Activity() {
         controls.clear()
         autoState = null
         targetBtn = null
+        updateBtn = null
         historyList = null
         label("ClipBridge", 18, GREEN, 0).typeface = Typeface.DEFAULT_BOLD
         if (Transfer.host(this).isEmpty()) {
@@ -328,6 +351,13 @@ class MainActivity : Activity() {
                     addHistorySection()
                     label("빠른 설정에서 바로 쓰기", 21, INK, 32)
                     label("빠른 설정 편집에서 ‘복사본 보내기’와 ‘복사본 받기’를 추가하세요. 앱을 열지 않고도 한 번에 전송할 수 있어요.", 15, MUTED, 10)
+                    updateBtn = button("", false) {
+                        val found = update
+                        if (found == null) checkUpdate(false) else Update.install(this, found) {
+                            if (!isDestroyed && !isFinishing) status.text = it
+                        }
+                    }
+                    showUpdate()
                     button("이 기기 연결 삭제", false) {
                         AlertDialog.Builder(this)
                             .setTitle("허브 연결을 삭제할까요?")
@@ -543,6 +573,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val PICK_FILES = 42
+        private var lastCheck = 0L
         private const val GREEN = 0xff006958.toInt()
         private const val INK = 0xff172f32.toInt()
         private const val MUTED = 0xff486064.toInt()

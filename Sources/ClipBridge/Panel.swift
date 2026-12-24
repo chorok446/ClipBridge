@@ -32,6 +32,8 @@ struct Panel: View {
                 Image(systemName: "info.circle").foregroundStyle(.secondary)
                 Text(model.status).font(.callout).lineLimit(2).textSelection(.enabled)
                 Spacer()
+                Button(model.updateTitle) { model.update() }.buttonStyle(.link).disabled(model.updating)
+                    .help("현재 버전 \(model.version)")
                 Button("종료") { NSApp.terminate(nil) }.buttonStyle(.link)
             }
         }
