@@ -180,8 +180,9 @@ func readClipboard(automatic bool) {
 		client.Do(core.Command{Op: "put", Text: body, Auto: automatic})
 	}
 }
-func allocate(words []uint16) uintptr {
-	data, _, _ := kernel.NewProc("GlobalAlloc").Call(0x42, uintptr(2*len(words)))
+func allocate[T byte | uint16](words []T) uintptr {
+	size := uintptr(len(words)) * unsafe.Sizeof(words[0])
+	data, _, _ := kernel.NewProc("GlobalAlloc").Call(0x42, size)
 	if data == 0 {
 		return 0
 	}
@@ -190,7 +191,7 @@ func allocate(words []uint16) uintptr {
 		kernel.NewProc("GlobalFree").Call(data)
 		return 0
 	}
-	move.Call(p, uintptr(unsafe.Pointer(&words[0])), uintptr(len(words)*2))
+	move.Call(p, uintptr(unsafe.Pointer(&words[0])), size)
 	unlock.Call(data)
 	return data
 }
@@ -204,13 +205,28 @@ func give(format, h uintptr) bool {
 	}
 	return true
 }
-func apply(text string, automatic bool) {
+func apply(e core.Event, automatic bool) {
 	if automatic && !enabled {
 		return
 	}
-	words, err := syscall.UTF16FromString(text)
-	if err != nil || text == "" {
-		return
+	var pixels []byte
+	var png bool
+	var words []uint16
+	format := uintptr(cfText)
+	if len(e.Image) > 0 {
+		var err error
+		pixels, png, err = dib(e.Image)
+		if err != nil {
+			label(status, "이미지를 열 수 없습니다.")
+			return
+		}
+		format = 8 // CF_DIB
+	} else {
+		var err error
+		words, err = syscall.UTF16FromString(e.Value)
+		if err != nil || e.Value == "" {
+			return
+		}
 	}
 	if ok, _, _ := openBoard.Call(window); ok == 0 {
 		label(status, "클립보드 사용 중 · 최근 항목 받기를 눌러 주세요.")
@@ -221,7 +237,12 @@ func apply(text string, automatic bool) {
 	if automatic && sending && current != previous {
 		return
 	}
-	h := allocate(words)
+	var h uintptr
+	if pixels != nil {
+		h = allocate(pixels)
+	} else {
+		h = allocate(words)
+	}
 	if h == 0 {
 		return
 	}
@@ -231,7 +252,13 @@ func apply(text string, automatic bool) {
 	}
 	give(origin, allocate([]uint16{1, 0}))
 	give(exclude, allocate([]uint16{1, 0}))
-	if give(cfText, h) {
+	if png {
+		f, _, _ := user.NewProc("RegisterClipboardFormatW").Call(uintptr(unsafe.Pointer(str("PNG"))))
+		if f != 0 {
+			give(f, allocate(e.Image))
+		}
+	}
+	if give(format, h) {
 		label(status, "받기 완료 · Ctrl+V로 붙여넣으세요.")
 	} else {
 		label(status, "클립보드 쓰기 실패")
@@ -253,7 +280,7 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		case "status":
 			label(status, e.Value)
 		case "clip", "autoClip":
-			apply(e.Value, e.Kind == "autoClip")
+			apply(e, e.Kind == "autoClip")
 		}
 	case wmCommand:
 		if w>>16 != 0 {

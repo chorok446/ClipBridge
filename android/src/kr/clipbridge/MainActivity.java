@@ -21,6 +21,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private final ArrayList<Button> controls=new ArrayList<>();
     private String shared;
+    private Uri photo;
     private TextView autoState;
     private Button configure, stop;
     private final SharedPreferences.OnSharedPreferenceChangeListener observer = (p, key) -> refreshMode();
@@ -57,7 +58,7 @@ public final class MainActivity extends Activity {
             return;
         }
         new AlertDialog.Builder(this).setTitle("자동으로 공유할까요?")
-            .setMessage("접근성 서비스가 복사 버튼과 복사 알림 문구를 확인합니다. 복사할 때 짧은 창이 나타나며, 클립보드의 텍스트가 등록한 허브를 통해 연결된 내 기기에 전달됩니다.\n\n비밀번호 등 민감한 내용도 포함될 수 있습니다. 양방향 모드에서는 컴퓨터에서 보낸 텍스트가 휴대폰 클립보드를 바꿉니다. 앱 또는 알림에서 언제든지 중지할 수 있습니다.")
+            .setMessage("접근성 서비스가 복사 버튼과 복사 알림 문구를 확인합니다. 복사할 때 짧은 창이 나타나며, 클립보드의 텍스트와 선택한 경우 이미지가 등록한 허브를 통해 연결된 내 기기에 전달됩니다.\n\n비밀번호 등 민감한 내용도 포함될 수 있습니다. 양방향 모드에서는 컴퓨터에서 보낸 텍스트가 휴대폰 클립보드를 바꿉니다. 앱 또는 알림에서 언제든지 중지할 수 있습니다.")
             .setNegativeButton("취소",null)
             .setNeutralButton("보내기만",(d,w)->enableAuto(AutoPolicy.SEND))
             .setPositiveButton("양방향",(d,w)->enableAuto(AutoPolicy.BOTH)).show();
@@ -82,6 +83,13 @@ public final class MainActivity extends Activity {
     private void addAutoControls() {
         label("자동 공유",21,INK,24);
         autoState=label("",15,GREEN,8);
+        CheckBox images = new CheckBox(this);
+        images.setText("복사한 사진과 스크린샷도 자동 전송");
+        images.setTextSize(15);
+        images.setTextColor(INK);
+        images.setChecked(Transfer.settings(this).getBoolean(ClipImage.AUTO,false));
+        images.setOnCheckedChangeListener((v,checked)->Transfer.settings(this).edit().putBoolean(ClipImage.AUTO,checked).apply());
+        add(images,8);
         configure=button("자동 공유 설정",true,this::chooseMode);
         stop=button("자동 공유 중지",false,()->{
             ClipboardService.setMode(this,AutoPolicy.OFF);
@@ -127,7 +135,12 @@ public final class MainActivity extends Activity {
         Intent i=getIntent();
         if(Intent.ACTION_SEND.equals(i.getAction())){
             CharSequence s=i.getCharSequenceExtra(Intent.EXTRA_TEXT);
-            if(s!=null)shared=s.toString();
+            if (i.getType()!=null && i.getType().startsWith("image/")) {
+                Object stream=i.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (stream instanceof Uri && "content".equals(((Uri)stream).getScheme())) photo=(Uri)stream;
+                if (photo==null) photo=ClipImage.fromClip(i.getClipData());
+                if (photo==null) {Toast.makeText(this,ClipImage.unavailable(),Toast.LENGTH_LONG).show();finish();return;}
+            } else if(s!=null)shared=s.toString();
         }
         render("");
     }
@@ -146,7 +159,11 @@ public final class MainActivity extends Activity {
         }else{
             label("클립보드 공유",28,INK,26);
             label("등록한 허브    "+Transfer.host(this),15,MUTED,10);
-            if(shared!=null){
+            if(photo!=null){
+                label("선택한 사진 한 장을 연결된 컴퓨터의 클립보드로 보냅니다.",16,INK,24);
+                button("이미지 보내기",true,()->transfer("put",null));
+                button("취소",false,this::finish);
+            }else if(shared!=null){
                 label("공유 메뉴에서 받은 텍스트",16,GREEN,24);
                 label(shared,16,INK,8).setMaxLines(4);
                 button("이 텍스트 보내기",true,()->transfer("put",shared));
@@ -168,11 +185,11 @@ public final class MainActivity extends Activity {
     private void transfer(String op,String text){
         boolean pairing="pair".equals(op);
         controls.forEach(v->v.setEnabled(false));status.setText("허브에 연결 중…");
-        Transfer.run(this,op,pairing?ip.getText().toString():"",pairing?code.getText().toString():"",text,(ok,msg)->{
+        Transfer.run(this,op,pairing?ip.getText().toString():"",pairing?code.getText().toString():"",text,op.equals("put")?photo:null,(ok,msg)->{
             if(isDestroyed() || isFinishing())return;
             controls.forEach(v->v.setEnabled(true));
             if(ok && pairing){getIntent().setData(null);render(msg);}
-            else if(ok && text!=null){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();finish();}
+            else if(ok && (text!=null || photo!=null)){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();finish();}
             else{status.setText(msg);status.setTextColor(ok?GREEN:0xffa63429);}
         });
     }

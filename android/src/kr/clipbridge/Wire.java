@@ -48,6 +48,15 @@ final class Wire {
         return exchange(host,port,expected,pairing,json,false,new Calls());
     }
     static Result exchange(String host,int port,String expected,boolean pairing,String json,boolean watch,Calls calls) throws Exception {
+        return exchange(host,port,expected,pairing,json,watch,calls,null);
+    }
+    private static String readFrame(DataInputStream in) throws IOException {
+        int size=in.readInt();
+        if(size<2 || size>524288)throw new IOException();
+        byte[] data=new byte[size];in.readFully(data);
+        return new String(data,StandardCharsets.UTF_8);
+    }
+    static Result exchange(String host,int port,String expected,boolean pairing,String json,boolean watch,Calls calls,byte[] image) throws Exception {
         if(!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new IOException("IP");
         InetAddress ip=InetAddress.getByName(host);
         if(!(ip instanceof Inet4Address) || !(ip.isSiteLocalAddress() || ip.isLoopbackAddress()))throw new IOException("IP");
@@ -82,10 +91,14 @@ final class Wire {
             byte[] body=json.getBytes(StandardCharsets.UTF_8);
             out.writeInt(body.length);out.write(body);out.flush();
             DataInputStream in=new DataInputStream(s.getInputStream());
-            int size=in.readInt();
-            if(size<2 || size>524288)throw new IOException();
-            byte[] data=new byte[size];in.readFully(data);
-            return new Result(new String(data,StandardCharsets.UTF_8),full[0]);
+            if (image!=null) {
+                String ack=readFrame(in);
+                if (!"{\"ready\":true}".equals(ack)) return new Result(ack,full[0]);
+                if (calls.stopped) throw new InterruptedIOException();
+                s.setSoTimeout(35000);
+                out.write(image);out.flush();
+            }
+            return new Result(readFrame(in),full[0]);
         } finally { calls.remove(s); }
     }
 }

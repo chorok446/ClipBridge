@@ -17,6 +17,8 @@ final class AutoPolicy {
         String s = label.toString().trim().toLowerCase(Locale.ROOT).replaceAll("[.!。]+$", "");
         if (click) {
             switch (s) {
+                case "이미지 복사": case "사진 복사": case "스크린샷 복사": case "이미지 복사하기":
+                case "copy image": case "copy photo": case "copy screenshot": case "copy image to clipboard":
                 case "복사": case "복사하기": case "복사할 텍스트": case "텍스트 복사":
                 case "링크 복사": case "링크 주소 복사": case "주소 복사": case "url 복사":
                 case "클립보드에 복사": case "잘라내기": case "잘라내기(cut)":
@@ -26,7 +28,7 @@ final class AutoPolicy {
                 default: return false;
             }
         }
-        return s.equals("copied") || s.equals("text copied") || s.equals("link copied")
+        return s.equals("image copied") || s.equals("photo copied") || s.equals("screenshot copied") || s.equals("copied") || s.equals("text copied") || s.equals("link copied")
             || s.endsWith("copied to clipboard") || s.endsWith("copied to the clipboard")
             || s.endsWith("복사했습니다") || s.endsWith("복사되었습니다") || s.endsWith("복사됐습니다")
             || s.endsWith("복사했어요") || s.endsWith("복사되었어요") || s.endsWith("복사됐어요")

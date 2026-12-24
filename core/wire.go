@@ -31,14 +31,20 @@ var (
 )
 
 type Request struct {
-	Op    string `json:"op"`
-	Token string `json:"token,omitempty"`
-	Code  string `json:"code,omitempty"`
-	Text  string `json:"text,omitempty"`
-	After string `json:"after,omitempty"`
+	Images bool   `json:"images,omitempty"`
+	Size   int    `json:"size,omitempty"`
+	Image  []byte `json:"-"`
+	Op     string `json:"op"`
+	Token  string `json:"token,omitempty"`
+	Code   string `json:"code,omitempty"`
+	Text   string `json:"text,omitempty"`
+	After  string `json:"after,omitempty"`
 }
 
 type Reply struct {
+	Ready bool   `json:"ready,omitempty"`
+	Size  int    `json:"size,omitempty"`
+	Image []byte `json:"-"`
 	Error string `json:"error,omitempty"`
 	ID    string `json:"id,omitempty"`
 	Token string `json:"token,omitempty"`
@@ -133,11 +139,34 @@ func exchange(addr, pin string, req Request) (Reply, string, error) {
 	if err := writePacket(conn, req); err != nil {
 		return res, "", err
 	}
+	if req.Op == "putImage" {
+		var ack Reply
+		if err := readPacket(conn, &ack); err != nil {
+			return res, "", err
+		}
+		if !ack.Ready || ack.Error != "" {
+			return res, "", errFormat
+		}
+		conn.SetDeadline(time.Now().Add(imageTimeout))
+		if _, err := conn.Write(req.Image); err != nil {
+			return res, "", err
+		}
+	}
 	if err := readPacket(conn, &res); err != nil {
 		return res, "", err
 	}
 	if res.Error != "" {
 		return res, "", errors.New(res.Error)
+	}
+	if res.Size != 0 {
+		if !req.Images || res.Size < 1 || res.Size > MaxImage || res.Text != "" {
+			return Reply{}, "", errFormat
+		}
+		conn.SetDeadline(time.Now().Add(imageTimeout))
+		res.Image = make([]byte, res.Size)
+		if _, err := io.ReadFull(conn, res.Image); err != nil {
+			return Reply{}, "", err
+		}
 	}
 	return res, full, nil
 }
