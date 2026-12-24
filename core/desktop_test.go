@@ -59,3 +59,51 @@ func TestBoundary(t *testing.T) {
 		t.Fatal("oversize accepted")
 	}
 }
+
+func TestSharingPersistenceAcrossRestart(t *testing.T) {
+	h, addr := testHub(t)
+	sender := connect(t, h, addr)
+	dir := t.TempDir()
+	d1 := &Desktop{dir: dir, hub: h, config: prefs{Mode: "hub"}, emit: func(Event) {}}
+	if err := save(dir+"/desktop.json", d1.config); err != nil {
+		t.Fatal(err)
+	}
+	d1.handle(Command{Op: "auto", Auto: true, Sharing: 2})
+	d1.generation.Add(1)
+
+	events2 := make(chan Event, 16)
+	d2 := &Desktop{dir: dir, hub: h, emit: func(e Event) { events2 <- e }}
+	defer d2.generation.Add(1)
+	d2.handle(Command{Op: "init"})
+
+	gotMode := false
+	gotConnected := false
+	timeout := time.After(2 * time.Second)
+	for !(gotMode && gotConnected) {
+		select {
+		case e := <-events2:
+			if e.Kind == "mode" && e.Sharing == 2 {
+				gotMode = true
+			}
+			if e.Kind == "status" && strings.Contains(e.Value, "연결됨") {
+				gotConnected = true
+			}
+		case <-timeout:
+			t.Fatalf("did not restore sharing=2 and auto-connect (mode=%v, connected=%v)", gotMode, gotConnected)
+		}
+	}
+	sender.send(t, Request{Op: "put", Text: "persisted auto sync"})
+	for {
+		select {
+		case e := <-events2:
+			if e.Kind == "autoClip" {
+				if e.Value != "persisted auto sync" {
+					t.Fatalf("unexpected autoClip value: %+v", e)
+				}
+				return
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("did not auto-receive after restart")
+		}
+	}
+}

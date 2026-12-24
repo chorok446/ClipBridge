@@ -18,12 +18,12 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>kr.clipbridge.desktop</string>
 <key>CFBundleName</key><string>ClipBridge</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.4</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
-<key>NSLocalNetworkUsageDescription</key><string>연결한 기기 사이에 텍스트와 이미지를 전달합니다.</string>
+<key>NSLocalNetworkUsageDescription</key><string>연결한 기기 사이에 텍스트, 이미지와 파일을 전달합니다.</string>
 </dict></plist>
 PLIST
 codesign --force --sign - "$contents/Helpers/clipbridge-core"

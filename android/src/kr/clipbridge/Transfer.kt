@@ -1,0 +1,341 @@
+package kr.clipbridge
+
+import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import android.os.Build
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.Executors
+import javax.net.ssl.SSLHandshakeException
+import org.json.JSONObject
+
+internal object Transfer {
+    private val IO = Executors.newSingleThreadExecutor()
+    private val KEY_PATTERN = Regex("[A-Z2-7]{16}[0-9]{6}")
+    private val TRIM_PUNCT = charArrayOf('.', ',', ';', ')', '\'', '>', '"', ']', '(', '<', '[')
+
+    fun settings(c: Context): SharedPreferences =
+        c.getSharedPreferences("peer", Context.MODE_PRIVATE)
+
+    fun host(c: Context): String =
+        settings(c).getString("host", "") ?: ""
+
+    fun deviceName(): String {
+        val mfg = (Build.MANUFACTURER ?: "").trim()
+        val model = (Build.MODEL ?: "Android").trim()
+        val combined = if (model.startsWith(mfg, ignoreCase = true)) model else "$mfg $model"
+        return combined.trim().take(36).ifEmpty { "Galaxy" }
+    }
+
+    fun extractUrl(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        for (part in raw.trim().split(Regex("\\s+"))) {
+            val clean = part.trim(*TRIM_PUNCT)
+            if (clean.length in 8..4096) {
+                val uri = Uri.parse(clean)
+                val scheme = uri.scheme?.lowercase(Locale.ROOT)
+                if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrEmpty()) {
+                    return clean
+                }
+            }
+        }
+        return null
+    }
+
+    fun interface Callback {
+        fun done(ok: Boolean, message: String)
+    }
+
+    class DeviceEntry(val id: String, val name: String)
+    class HistoryEntry(val id: String, val kind: String, val preview: String, val url: String, val at: Long)
+
+    fun interface HistoryCallback {
+        fun done(ok: Boolean, items: List<HistoryEntry>, devices: List<DeviceEntry>, message: String)
+    }
+
+    fun upload(host: String, pin: String, token: String, calls: Wire.Calls, image: ByteArray): JSONObject {
+        val req = JSONObject()
+            .put("op", "putImage")
+            .put("token", token)
+            .put("device", deviceName())
+            .put("size", image.size)
+            .toString()
+        return JSONObject(Wire.exchange(host, 48321, pin, false, req, false, calls, image).response)
+    }
+
+    fun history(a: Activity, clear: Boolean = false, cb: HistoryCallback) {
+        val pref = settings(a)
+        val address = host(a)
+        val pin = pref.getString("pin", "") ?: ""
+        val token = pref.getString("token", "") ?: ""
+        if (address.isEmpty() || pin.isEmpty() || token.isEmpty()) {
+            cb.done(false, emptyList(), emptyList(), "허브 연결 정보를 확인하세요.")
+            return
+        }
+        IO.execute {
+            try {
+                val req = JSONObject()
+                    .put("op", if (clear) "clearHistory" else "history")
+                    .put("token", token)
+                    .put("device", deviceName())
+                val r = Wire.exchange(address, 48321, pin, false, req.toString())
+                val reply = JSONObject(r.response)
+                if (reply.has("error")) {
+                    val err = reply.getString("error")
+                    a.runOnUiThread { cb.done(false, emptyList(), emptyList(), err) }
+                    return@execute
+                }
+                val list = ArrayList<HistoryEntry>()
+                val arr = reply.optJSONArray("history")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        list.add(
+                            HistoryEntry(
+                                obj.getString("id"),
+                                obj.optString("kind", "text"),
+                                obj.optString("preview", ""),
+                                obj.optString("url", ""),
+                                obj.optLong("at", 0L)
+                            )
+                        )
+                    }
+                }
+                val devs = ArrayList<DeviceEntry>()
+                val devArr = reply.optJSONArray("devices")
+                if (devArr != null) {
+                    for (i in 0 until devArr.length()) {
+                        val obj = devArr.getJSONObject(i)
+                        devs.add(DeviceEntry(obj.getString("id"), obj.optString("name", "기기")))
+                    }
+                }
+                a.runOnUiThread {
+                    if (!a.isFinishing && !a.isDestroyed) {
+                        cb.done(true, list, devs, if (clear) "최근 공유 기록을 비웠습니다." else "")
+                    }
+                }
+            } catch (_: Exception) {
+                a.runOnUiThread {
+                    if (!a.isFinishing && !a.isDestroyed) {
+                        cb.done(false, emptyList(), emptyList(), "기록 조회 실패 · 허브 연결을 확인하세요.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun sendFiles(a: Activity, uris: List<Uri>, target: String, progress: (String) -> Unit, cb: Callback) {
+        val pref = settings(a)
+        val address = host(a)
+        val pin = pref.getString("pin", "") ?: ""
+        val token = pref.getString("token", "") ?: ""
+        IO.execute {
+            var sent = 0
+            try {
+                for (uri in uris) {
+                    a.runOnUiThread { progress("파일 전송 중… (${sent + 1}/${uris.size})") }
+                    ClipFile.send(a, address, pin, token, uri, target)
+                    sent++
+                }
+                a.runOnUiThread { cb.done(true, "파일 ${uris.size}개를 보냈습니다. 허브에서 10분간 받을 수 있어요.") }
+            } catch (e: Exception) {
+                val reason = if (e is ClipFile.Rejected) e.message else "네트워크와 허브를 확인하세요."
+                a.runOnUiThread { cb.done(false, "${uris.size}개 중 ${sent}개 전송 · $reason") }
+            }
+        }
+    }
+
+    fun receiveFile(a: Activity, itemId: String, cb: Callback) {
+        val pref = settings(a)
+        val address = host(a)
+        val pin = pref.getString("pin", "") ?: ""
+        val token = pref.getString("token", "") ?: ""
+        IO.execute {
+            try {
+                val name = ClipFile.receive(a, address, pin, token, itemId)
+                a.runOnUiThread { cb.done(true, "저장 완료 · 다운로드/ClipBridge/$name") }
+            } catch (e: Exception) {
+                val reason = if (e is ClipFile.Rejected) e.message else "저장 공간과 허브 연결을 확인하세요."
+                a.runOnUiThread { cb.done(false, "파일 받기 실패 · $reason") }
+            }
+        }
+    }
+
+    fun openRemoteLink(a: Activity, explicitText: String?, target: String, cb: Callback) {
+        val pref = settings(a)
+        val address = host(a)
+        val pin = pref.getString("pin", "") ?: ""
+        val token = pref.getString("token", "") ?: ""
+        if (address.isEmpty() || pin.isEmpty() || token.isEmpty()) {
+            cb.done(false, "먼저 허브에 연결하세요.")
+            return
+        }
+        var raw = explicitText
+        if (raw == null) {
+            if (!a.hasWindowFocus()) {
+                cb.done(false, "화면 잠금을 해제한 뒤 다시 시도하세요.")
+                return
+            }
+            val board = a.getSystemService(ClipboardManager::class.java)
+            raw = board.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        }
+        val url = extractUrl(raw)
+        if (url == null) {
+            cb.done(false, "먼저 http:// 또는 https:// 링크를 복사하세요.")
+            return
+        }
+        IO.execute {
+            try {
+                val req = JSONObject()
+                    .put("op", "openLink")
+                    .put("token", token)
+                    .put("device", deviceName())
+                    .put("text", url)
+                if (target.isNotEmpty()) req.put("target", target)
+                val r = Wire.exchange(address, 48321, pin, false, req.toString())
+                val reply = JSONObject(r.response)
+                if (reply.has("error")) {
+                    val err = reply.getString("error")
+                    a.runOnUiThread { cb.done(false, err) }
+                    return@execute
+                }
+                a.runOnUiThread {
+                    if (!a.isFinishing && !a.isDestroyed) {
+                        cb.done(true, "선택한 기기의 브라우저로 링크를 열었습니다.")
+                    }
+                }
+            } catch (_: Exception) {
+                a.runOnUiThread {
+                    if (!a.isFinishing && !a.isDestroyed) {
+                        cb.done(false, "링크 전송 실패 · 네트워크와 허브를 확인하세요.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun run(
+        a: Activity,
+        op: String,
+        ip: String,
+        code: String,
+        shared: String?,
+        photo: Uri? = null,
+        itemId: String? = null,
+        cb: Callback
+    ) {
+        val pairing = op == "pair"
+        val pref = settings(a)
+        val address = if (pairing) ip.trim() else host(a)
+        val key = code.replace("-", "").replace(" ", "").trim().uppercase(Locale.ROOT)
+        if (address.isEmpty()) {
+            cb.done(false, "먼저 ClipBridge 앱에서 허브에 연결하세요.")
+            return
+        }
+        if (pairing && !KEY_PATTERN.matches(key)) {
+            cb.done(false, "허브에 표시된 연결 코드 22자를 입력하세요.")
+            return
+        }
+        val board = a.getSystemService(ClipboardManager::class.java)
+        var text = shared
+        var imageUri = photo
+        if (op == "put") {
+            if (text == null && imageUri == null) {
+                if (!a.hasWindowFocus()) {
+                    cb.done(false, "화면 잠금을 해제한 뒤 다시 시도하세요.")
+                    return
+                }
+                val clip = board.primaryClip
+                if (ClipText.blocked(clip)) {
+                    cb.done(false, "민감한 항목과 방금 받은 항목은 공유하지 않습니다.")
+                    return
+                }
+                imageUri = ClipImage.fromClip(clip)
+                text = ClipText.plain(clip)
+            }
+            if (imageUri == null && (text.isNullOrEmpty() || text.contains("\u0000") || text.toByteArray(Charsets.UTF_8).size > 65536)) {
+                cb.done(false, "텍스트 또는 이미지 한 장을 먼저 복사하세요.")
+                return
+            }
+        }
+        val image = imageUri
+        val payload = text
+        val pin = if (pairing) key.substring(0, 16) else (pref.getString("pin", "") ?: "")
+        val token = pref.getString("token", "") ?: ""
+        IO.execute {
+            try {
+                if (image != null) {
+                    val data = try {
+                        ClipImage.encode(a, image)
+                    } catch (_: Throwable) {
+                        a.runOnUiThread { cb.done(false, ClipImage.unavailable()) }
+                        return@execute
+                    }
+                    if (token != (pref.getString("token", "") ?: "")) return@execute
+                    val res = upload(address, pin, token, Wire.Calls(), data)
+                    val ok = res.has("id")
+                    a.runOnUiThread {
+                        cb.done(ok, if (ok) "이미지를 보냈습니다." else "전송 실패 · Mac 허브를 업데이트하세요.")
+                    }
+                    return@execute
+                }
+                val req = JSONObject().put("op", op).put("device", deviceName())
+                if (pairing) req.put("code", key.substring(16)) else req.put("token", token)
+                if (op == "put") req.put("text", payload)
+                if (op == "get") {
+                    req.put("images", true)
+                    if (!itemId.isNullOrEmpty()) req.put("itemId", itemId)
+                }
+                val r = Wire.exchange(address, 48321, pin, pairing, req.toString())
+                val reply = JSONObject(r.response)
+                if (reply.has("error")) {
+                    val msg = reply.getString("error")
+                    a.runOnUiThread { cb.done(false, msg) }
+                    return@execute
+                }
+                if (pairing) {
+                    val auth = reply.getString("token")
+                    if (auth.length != 52 || !pref.edit().putString("host", address).putString("pin", r.pin).putString("token", auth).commit()) {
+                        throw IOException()
+                    }
+                }
+                val result = if (op == "get") reply.optString("text", "") else ""
+                val incomingImage = if (op == "get") r.binary else null
+                a.runOnUiThread {
+                    if (a.isFinishing || a.isDestroyed) return@runOnUiThread
+                    if (op == "get") {
+                        if (!a.hasWindowFocus()) {
+                            cb.done(false, "다시 받기를 눌러 주세요.")
+                            return@runOnUiThread
+                        }
+                        if (incomingImage != null && incomingImage.isNotEmpty()) {
+                            if (!ClipProvider.writeToClipboard(a, board, incomingImage)) {
+                                cb.done(false, "이미지를 클립보드에 저장하지 못했습니다.")
+                                return@runOnUiThread
+                            }
+                            cb.done(true, "이미지 복사 완료 · 붙여넣으세요.")
+                            return@runOnUiThread
+                        }
+                        ClipText.write(board, result)
+                    }
+                    val doneMsg = when {
+                        pairing -> "허브에 연결했습니다."
+                        op == "get" -> "복사 완료 · 붙여넣으세요."
+                        else -> "공유 완료 · 2분간 받을 수 있어요."
+                    }
+                    cb.done(true, doneMsg)
+                }
+            } catch (e: Exception) {
+                val message = if (e is SSLHandshakeException) {
+                    "허브 인증 실패 · IP와 코드를 확인하세요."
+                } else {
+                    "연결 실패 · 허브 IP, Wi-Fi 또는 VPN을 확인하세요."
+                }
+                a.runOnUiThread { cb.done(false, message) }
+            }
+        }
+    }
+}

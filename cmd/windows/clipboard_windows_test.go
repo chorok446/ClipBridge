@@ -9,6 +9,12 @@ import (
 )
 
 func TestHostedWindowsClipboard(t *testing.T) {
+	if unsafe.Sizeof(notifyIconData{}) != 976 {
+		t.Fatalf("unexpected NOTIFYICONDATAW size: %d", unsafe.Sizeof(notifyIconData{}))
+	}
+	if unsafe.Sizeof(openFileName{}) != 152 || unsafe.Offsetof(openFileName{}.Flags) != 96 {
+		t.Fatalf("unexpected OPENFILENAMEW layout: %d", unsafe.Sizeof(openFileName{}))
+	}
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Skip("only write to a disposable hosted Windows clipboard")
 	}

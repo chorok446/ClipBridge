@@ -17,12 +17,35 @@ import (
 )
 
 const (
-	Port      = "48321"
-	MaxText   = 64 * 1024
-	maxPacket = 512 * 1024
-	lifetime  = 2 * time.Minute
-	watchTime = 18 * time.Second
+	Port                 = "48321"
+	MaxText              = 64 * 1024
+	maxPacket            = 512 * 1024
+	lifetime             = 2 * time.Minute
+	historyLifetime      = 24 * time.Hour
+	maxHistoryItems      = 20
+	maxHistoryImageBytes = 64 << 20
+	watchTime            = 18 * time.Second
 )
+
+type DeviceInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type FileInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Size int    `json:"size"`
+}
+
+type HistoryItem struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Preview string `json:"preview"`
+	URL     string `json:"url,omitempty"`
+	Size    int    `json:"size,omitempty"`
+	At      int64  `json:"at"`
+}
 
 var (
 	errFormat = errors.New("잘못된 요청입니다")
@@ -39,16 +62,24 @@ type Request struct {
 	Code   string `json:"code,omitempty"`
 	Text   string `json:"text,omitempty"`
 	After  string `json:"after,omitempty"`
+	ItemID string `json:"itemId,omitempty"`
+	Target string `json:"target,omitempty"`
+	Device string `json:"device,omitempty"`
+	Name   string `json:"name,omitempty"`
 }
 
 type Reply struct {
-	Ready bool   `json:"ready,omitempty"`
-	Size  int    `json:"size,omitempty"`
-	Image []byte `json:"-"`
-	Error string `json:"error,omitempty"`
-	ID    string `json:"id,omitempty"`
-	Token string `json:"token,omitempty"`
-	Text  string `json:"text,omitempty"`
+	Ready   bool          `json:"ready,omitempty"`
+	Size    int           `json:"size,omitempty"`
+	Image   []byte        `json:"-"`
+	Error   string        `json:"error,omitempty"`
+	ID      string        `json:"id,omitempty"`
+	Token   string        `json:"token,omitempty"`
+	Text    string        `json:"text,omitempty"`
+	OpenURL string        `json:"openUrl,omitempty"`
+	File    *FileInfo     `json:"file,omitempty"`
+	History []HistoryItem `json:"history,omitempty"`
+	Devices []DeviceInfo  `json:"devices,omitempty"`
 }
 
 type Credentials struct {
@@ -107,6 +138,22 @@ func writePacket(w io.Writer, obj any) error {
 	return err
 }
 
+func verifyPin(pin string, fullOut *string) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) != 1 {
+			return errPin
+		}
+		full := digest(cs.PeerCertificates[0].Raw)
+		if fullOut != nil {
+			*fullOut = full
+		}
+		if subtle.ConstantTimeCompare([]byte(full[:len(pin)]), []byte(pin)) != 1 {
+			return errPin
+		}
+		return nil
+	}
+}
+
 // Each TLS connection carries exactly one request and response. Only the
 // certificate pin from the out-of-band pairing screen is trusted, never a CA.
 func exchange(addr, pin string, req Request) (Reply, string, error) {
@@ -115,17 +162,7 @@ func exchange(addr, pin string, req Request) (Reply, string, error) {
 	if (req.Op == "pair" && len(pin) != 16) || (req.Op != "pair" && len(pin) != 52) {
 		return res, "", errPin
 	}
-	opt := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true,
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) != 1 {
-				return errPin
-			}
-			full = digest(cs.PeerCertificates[0].Raw)
-			if subtle.ConstantTimeCompare([]byte(full[:len(pin)]), []byte(pin)) != 1 {
-				return errPin
-			}
-			return nil
-		}}
+	opt := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: verifyPin(pin, &full)}
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp4", addr, opt)
 	if err != nil {
 		return res, "", err
@@ -180,7 +217,7 @@ func pair(host, code string) (Credentials, error) {
 	if err != nil {
 		return Credentials{}, err
 	}
-	r, pin, err := exchange(addr, code[:16], Request{Op: "pair", Code: code[16:]})
+	r, pin, err := exchange(addr, code[:16], Request{Op: "pair", Code: code[16:], Device: LocalDeviceName()})
 	if err != nil {
 		return Credentials{}, err
 	}

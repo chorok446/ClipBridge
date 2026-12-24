@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,10 +12,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"math/big"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,6 +29,7 @@ type identity struct {
 	Certificate []byte
 	Private     []byte
 	Clients     map[string]bool
+	Names       map[string]string `json:"Names,omitempty"`
 }
 
 // All persistent state contains only authentication material and settings.
@@ -76,11 +83,15 @@ func loadIdentity(path string) (identity, *tls.Config, error) {
 			return id, nil, err
 		}
 		id.Clients = map[string]bool{}
+		id.Names = map[string]string{}
 		if err = save(path, id); err != nil {
 			return id, nil, err
 		}
 	} else if err != nil {
 		return id, nil, err
+	}
+	if id.Names == nil {
+		id.Names = map[string]string{}
 	}
 	key, err := x509.ParseECPrivateKey(id.Private)
 	if err != nil || id.Clients == nil || len(id.Certificate) == 0 {
@@ -89,15 +100,39 @@ func loadIdentity(path string) (identity, *tls.Config, error) {
 	return id, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{id.Certificate}, PrivateKey: key}}}, nil
 }
 
+type historyEntry struct {
+	meta    HistoryItem
+	text    string
+	image   []byte
+	expires time.Time
+}
+
+type busEvent struct {
+	prevID  string
+	id      string
+	author  string
+	target  string
+	kind    string // "clip", "link", "file"
+	text    string
+	image   []byte
+	openURL string
+	file    *FileInfo
+	expires time.Time
+}
+
 type hub struct {
 	mu                     sync.Mutex
 	id                     identity
 	path                   string
+	spoolDir               string
 	listener               net.Listener
 	closed                 bool
 	changed                chan struct{}
 	uploads                chan struct{}
 	image                  []byte
+	history                []historyEntry
+	events                 []busEvent
+	files                  []spooledFile
 	code                   string
 	until, itemUntil       time.Time
 	remaining              int
@@ -115,6 +150,7 @@ func startHub(path, bind string, onPair func(int)) (*hub, error) {
 	if err != nil {
 		return nil, err
 	}
+	_ = os.RemoveAll(spoolPath(path))
 	h := &hub{uploads: make(chan struct{}, 2), id: id, path: path, listener: ln, changed: make(chan struct{}), revision: secret(), onPair: onPair}
 	go h.serve()
 	return h, nil
@@ -145,10 +181,17 @@ func (h *hub) serve() {
 				return
 			}
 			c.SetDeadline(time.Now().Add(watchTime + 5*time.Second))
+			if req.Op == "getFile" {
+				h.serveFile(c, req)
+				return
+			}
 			var out Reply
-			if req.Op == "putImage" {
+			switch req.Op {
+			case "putImage":
 				out = h.upload(c, req)
-			} else {
+			case "putFile":
+				out = h.uploadFile(c, req)
+			default:
 				out = h.handle(req, false)
 			}
 			if len(out.Image) > 0 {
@@ -166,6 +209,13 @@ func (h *hub) stop() {
 	if !h.closed {
 		h.closed = true
 		h.listener.Close()
+		h.history = nil
+		h.events = nil
+		h.clearFiles()
+		if h.spoolDir != "" {
+			_ = os.RemoveAll(h.spoolDir)
+			h.spoolDir = ""
+		}
 		h.clear()
 	}
 }
@@ -188,8 +238,41 @@ func (h *hub) revoke() error {
 	defer h.mu.Unlock()
 	h.code = ""
 	h.id.Clients = map[string]bool{}
+	h.id.Names = map[string]string{}
+	h.history = nil
+	h.events = nil
+	h.clearFiles()
 	h.clear()
 	return save(h.path, h.id)
+}
+
+func (h *hub) wake() string {
+	h.revision = secret()
+	close(h.changed)
+	h.changed = make(chan struct{})
+	return h.revision
+}
+
+func (h *hub) pushEvent(ev busEvent) string {
+	now := time.Now().UTC()
+	kept := h.events[:0]
+	for _, old := range h.events {
+		if now.Before(old.expires) {
+			kept = append(kept, old)
+		}
+	}
+	h.events = kept
+	ev.prevID = h.revision
+	ev.id = h.wake()
+	h.events = append(h.events, ev)
+	if len(h.events) > maxSpooledFiles {
+		h.events = append([]busEvent(nil), h.events[len(h.events)-maxSpooledFiles:]...)
+	}
+	// File events carry no payload, but bound the memory held by superseded images.
+	for i := 0; i < len(h.events)-16; i++ {
+		h.events[i].image = nil
+	}
+	return ev.id
 }
 
 // Called under h.mu. Replacing the channel wakes all waiting desktops.
@@ -198,11 +281,86 @@ func (h *hub) clear() {
 		h.expires.Stop()
 	}
 	h.image = nil
-	h.text, h.author, h.revision = "", "", secret()
-	close(h.changed)
-	h.changed = make(chan struct{})
+	h.text, h.author = "", ""
+	h.wake()
 }
-func (h *hub) enroll(code string) Reply {
+
+func cleanDeviceName(s string) string {
+	clean := strings.Join(strings.Fields(s), " ")
+	runes := []rune(clean)
+	if len(runes) > 36 {
+		clean = string(runes[:36])
+	}
+	return clean
+}
+
+func LocalDeviceName() string {
+	host, _ := os.Hostname()
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
+	prefix := "데스크톱"
+	if runtime.GOOS == "darwin" {
+		prefix = "Mac"
+	} else if runtime.GOOS == "windows" {
+		prefix = "Windows"
+	}
+	if host == "" {
+		return prefix
+	}
+	return cleanDeviceName(prefix + " · " + host)
+}
+
+func publicDeviceID(sender string) string {
+	if sender == "local" {
+		return "hub"
+	}
+	if len(sender) >= 10 {
+		return sender[:10]
+	}
+	return sender
+}
+
+func (h *hub) devicesFor(caller string) []DeviceInfo {
+	var out []DeviceInfo
+	if caller != "local" {
+		hubName := LocalDeviceName()
+		if !strings.Contains(hubName, "허브") {
+			hubName = strings.Replace(hubName, "Mac", "Mac 허브", 1)
+		}
+		out = append(out, DeviceInfo{ID: "hub", Name: hubName})
+	}
+	for client := range h.id.Clients {
+		if client == caller {
+			continue
+		}
+		id := publicDeviceID(client)
+		name := h.id.Names[client]
+		if name == "" {
+			name = "기기 " + id[:4]
+		}
+		out = append(out, DeviceInfo{ID: id, Name: name})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (h *hub) validTarget(target string) bool {
+	if target == "" || target == "hub" {
+		return true
+	}
+	for client := range h.id.Clients {
+		if publicDeviceID(client) == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *hub) enroll(code, device string) Reply {
 	if h.code == "" || h.remaining <= 0 || !time.Now().Before(h.until) {
 		return Reply{Error: "허브에서 새 연결 코드를 발급하세요"}
 	}
@@ -214,8 +372,12 @@ func (h *hub) enroll(code string) Reply {
 	token := secret()
 	k := digest([]byte(token))
 	h.id.Clients[k] = true
+	if name := cleanDeviceName(device); name != "" {
+		h.id.Names[k] = name
+	}
 	if err := save(h.path, h.id); err != nil {
 		delete(h.id.Clients, k)
+		delete(h.id.Names, k)
 		return Reply{Error: "허브에 기기를 저장하지 못했습니다"}
 	}
 	if h.onPair != nil {
@@ -228,6 +390,108 @@ func (h *hub) count() int {
 	defer h.mu.Unlock()
 	return len(h.id.Clients)
 }
+func isHTTPURL(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+func ExtractHTTPURL(s string) string {
+	for _, token := range strings.Fields(s) {
+		candidate := strings.TrimRight(token, ".,;)'>\"]")
+		candidate = strings.TrimLeft(candidate, "(<'\"[")
+		if isHTTPURL(candidate) && len(candidate) <= 4096 {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func summarizeText(s string) (string, string) {
+	kind := "text"
+	if isHTTPURL(s) {
+		kind = "link"
+	}
+	clean := strings.Join(strings.Fields(s), " ")
+	runes := []rune(clean)
+	if len(runes) > 80 {
+		clean = string(runes[:80]) + "…"
+	}
+	if clean == "" {
+		clean = "(공백 텍스트)"
+	}
+	return kind, clean
+}
+
+func summarizeImage(data []byte) string {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	kb := max(1, (len(data)+1023)/1024)
+	if err != nil {
+		return fmt.Sprintf("이미지 (%d KB)", kb)
+	}
+	return fmt.Sprintf("%s 이미지 · %d×%d (%d KB)", strings.ToUpper(format), cfg.Width, cfg.Height, kb)
+}
+
+func (h *hub) pruneHistory() {
+	now := time.Now().UTC()
+	kept := h.history[:0]
+	totalImages := 0
+	for _, entry := range h.history {
+		if !now.Before(entry.expires) {
+			continue
+		}
+		if len(kept) >= maxHistoryItems {
+			break
+		}
+		if len(entry.image) > 0 && totalImages+len(entry.image) > maxHistoryImageBytes && len(kept) > 0 {
+			continue
+		}
+		totalImages += len(entry.image)
+		kept = append(kept, entry)
+	}
+	h.history = kept
+}
+
+func (h *hub) recordHistory(rev, text string, img []byte) {
+	h.pruneHistory()
+	now := time.Now().UTC()
+	meta := HistoryItem{ID: rev, At: now.Unix()}
+	if len(img) > 0 {
+		meta.Kind = "image"
+		meta.Preview = summarizeImage(img)
+		meta.Size = len(img)
+	} else {
+		meta.Kind, meta.Preview = summarizeText(text)
+		meta.URL = ExtractHTTPURL(text)
+		meta.Size = len(text)
+	}
+	entry := historyEntry{meta: meta, text: text, image: img, expires: now.Add(historyLifetime)}
+	if text != "" && len(h.history) > 0 && h.history[0].text == text {
+		h.history[0] = entry
+		return
+	}
+	h.history = append([]historyEntry{entry}, h.history...)
+	h.pruneHistory()
+}
+
+func (h *hub) recordFileHistory(info FileInfo) {
+	h.pruneHistory()
+	now := time.Now().UTC()
+	meta := HistoryItem{
+		ID:      info.ID,
+		Kind:    "file",
+		Preview: fmt.Sprintf("%s (%s)", info.Name, humanBytes(info.Size)),
+		Size:    info.Size,
+		At:      now.Unix(),
+	}
+	entry := historyEntry{meta: meta, expires: now.Add(fileLifetime)}
+	h.history = append([]historyEntry{entry}, h.history...)
+	h.pruneHistory()
+}
+
 func (h *hub) expireIfNeeded() {
 	if (h.text != "" || len(h.image) > 0) && !time.Now().Before(h.itemUntil) {
 		h.clear()
@@ -240,26 +504,66 @@ func (h *hub) handle(r Request, local bool) Reply {
 		return Reply{Error: "허브가 중지되었습니다"}
 	}
 	if r.Op == "pair" {
-		return h.enroll(r.Code)
+		return h.enroll(r.Code, r.Device)
 	}
 	sender := digest([]byte(r.Token))
 	if local {
 		sender = "local"
 	} else if !h.id.Clients[sender] {
 		return Reply{Error: "기기 연결을 다시 설정하세요"}
+	} else if name := cleanDeviceName(r.Device); name != "" && h.id.Names[sender] != name {
+		h.id.Names[sender] = name
+		_ = save(h.path, h.id)
 	}
 	switch r.Op {
+	case "devices":
+		return Reply{Devices: h.devicesFor(sender)}
+	case "openLink":
+		u := ExtractHTTPURL(r.Text)
+		if u == "" {
+			return Reply{Error: "http:// 또는 https:// 링크만 원격으로 열 수 있습니다"}
+		}
+		if !h.validTarget(r.Target) {
+			return Reply{Error: "대상 기기를 다시 선택하세요"}
+		}
+		exp := time.Now().UTC().Add(lifetime)
+		rev := h.pushEvent(busEvent{
+			author:  sender,
+			target:  r.Target,
+			kind:    "link",
+			openURL: u,
+			expires: exp,
+		})
+		h.recordHistory(rev, u, nil)
+		return Reply{ID: rev, OpenURL: u}
 	case "put", "putImage":
-		if r.Op == "putImage" && (len(r.Image) == 0 || r.Size != len(r.Image) || r.Text != "") {
-			return Reply{Error: "이미지 크기를 확인하세요"}
+		if r.Op == "putImage" {
+			if len(r.Image) == 0 || r.Size != len(r.Image) || r.Text != "" {
+				return Reply{Error: "이미지 크기를 확인하세요"}
+			}
+			if local {
+				if _, _, err := DecodeImage(r.Image); err != nil {
+					return Reply{Error: "손상되었거나 너무 큰 이미지입니다"}
+				}
+			}
 		}
 		if r.Op == "put" && !validText(r.Text) {
 			return Reply{Error: "64 KiB 이하의 텍스트만 보낼 수 있습니다"}
 		}
-		h.clear()
+		if h.expires != nil {
+			h.expires.Stop()
+		}
+		exp := time.Now().UTC().Add(lifetime)
 		h.author, h.text, h.image = sender, r.Text, r.Image
-		h.itemUntil = time.Now().UTC().Add(lifetime)
-		rev := h.revision
+		h.itemUntil = exp
+		rev := h.pushEvent(busEvent{
+			author:  sender,
+			kind:    "clip",
+			text:    r.Text,
+			image:   r.Image,
+			expires: exp,
+		})
+		h.recordHistory(rev, r.Text, r.Image)
 		h.expires = time.AfterFunc(lifetime, func() {
 			h.mu.Lock()
 			defer h.mu.Unlock()
@@ -269,6 +573,26 @@ func (h *hub) handle(r Request, local bool) Reply {
 		})
 		return Reply{ID: rev}
 	case "get":
+		if r.ItemID != "" {
+			h.pruneHistory()
+			for _, entry := range h.history {
+				if entry.meta.ID == r.ItemID {
+					if entry.meta.Kind == "file" {
+						return Reply{Error: "파일 받기를 지원하는 최신 버전으로 업데이트하세요"}
+					}
+					if !r.Images && len(entry.image) > 0 {
+						return Reply{Error: "이미지 수신을 지원하지 않는 요청입니다"}
+					}
+					out := Reply{ID: entry.meta.ID, Text: entry.text}
+					if r.Images && len(entry.image) > 0 {
+						out.Image = entry.image
+						out.Size = len(entry.image)
+					}
+					return out
+				}
+			}
+			return Reply{Error: "해당 기록 항목이 만료되었거나 삭제되었습니다"}
+		}
 		h.expireIfNeeded()
 		if h.text == "" && len(h.image) == 0 {
 			return Reply{Error: "최근 2분 이내에 공유한 항목이 없습니다"}
@@ -277,6 +601,19 @@ func (h *hub) handle(r Request, local bool) Reply {
 			return Reply{Error: "최근 이미지는 컴퓨터에서 받을 수 있습니다"}
 		}
 		return h.payload(r.Images)
+	case "history":
+		h.pruneHistory()
+		list := make([]HistoryItem, len(h.history))
+		for i, entry := range h.history {
+			list[i] = entry.meta
+		}
+		return Reply{History: list, Devices: h.devicesFor(sender)}
+	case "clearHistory":
+		h.history = nil
+		h.events = nil
+		h.clearFiles()
+		h.clear()
+		return Reply{ID: h.revision}
 	case "watch":
 		if r.After == "" {
 			return Reply{ID: h.revision}
@@ -294,8 +631,53 @@ func (h *hub) handle(r Request, local bool) Reply {
 			return Reply{Error: "연결이 해제되었습니다"}
 		}
 		h.expireIfNeeded()
+		if r.After == h.revision {
+			return Reply{ID: h.revision}
+		}
+		now := time.Now().UTC()
+		selfID := publicDeviceID(sender)
+		startIdx := -1
+		for i, ev := range h.events {
+			if ev.prevID == r.After {
+				startIdx = i
+				break
+			}
+			if ev.id == r.After {
+				startIdx = i + 1
+				break
+			}
+		}
+		if startIdx >= 0 {
+			for i := startIdx; i < len(h.events); i++ {
+				ev := h.events[i]
+				if !now.Before(ev.expires) || ev.author == sender {
+					continue
+				}
+				if ev.target != "" && ev.target != selfID {
+					continue
+				}
+				switch ev.kind {
+				case "link":
+					return Reply{ID: ev.id, OpenURL: ev.openURL}
+				case "file":
+					if ev.file != nil {
+						return Reply{ID: ev.id, File: ev.file}
+					}
+				case "clip":
+					if len(ev.image) > 0 || ev.text != "" {
+						out := Reply{ID: ev.id, Text: ev.text}
+						if r.Images && len(ev.image) > 0 {
+							out.Image = ev.image
+							out.Size = len(ev.image)
+						}
+						return out
+					}
+				}
+			}
+			return Reply{ID: h.revision}
+		}
 		out := Reply{ID: h.revision}
-		if r.After != h.revision && sender != h.author {
+		if sender != h.author {
 			out = h.payload(r.Images)
 		}
 		return out
@@ -317,6 +699,9 @@ func perform(h *hub, cred Credentials, r Request) (Reply, error) {
 		return Reply{}, err
 	}
 	r.Token = cred.Token
+	if r.Device == "" {
+		r.Device = LocalDeviceName()
+	}
 	out, _, err := exchange(addr, cred.Pin, r)
 	return out, err
 }
