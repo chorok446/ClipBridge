@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- allowBackup does not stop phone-to-phone transfer, which would copy the hub token. -->
+<data-extraction-rules>
+    <cloud-backup><exclude domain="root" /><exclude domain="sharedpref" path="." /></cloud-backup>
+    <device-transfer><exclude domain="root" /><exclude domain="sharedpref" path="." /></device-transfer>
+</data-extraction-rules>

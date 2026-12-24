@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -209,4 +210,46 @@ func TestUniversalLinkAndDeviceTargeting(t *testing.T) {
 	if winWatch.OpenURL != "https://example.org/page?x=1" {
 		t.Fatalf("Windows missed targeted link: %+v", winWatch)
 	}
+}
+
+func TestLinksCannotCarryArguments(t *testing.T) {
+	for _, bad := range []string{`https://a.kr/"--flag`, `https://a.kr/\x`, "https://a.kr/`x`", "https://a.kr/<x>", "https://a.kr/\x01", "file:///etc/passwd", "javascript:alert(1)", "https:///x"} {
+		if isHTTPURL(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	for _, good := range []string{"https://a.kr/?q=1&b=%22x%22#top", "http://192.168.0.1:8080/a(b)", "https://한글.kr/경로"} {
+		if !isHTTPURL(good) {
+			t.Errorf("rejected %q", good)
+		}
+	}
+}
+
+func TestOneAddressCannotHoldEverySlot(t *testing.T) {
+	h, addr := testHub(t)
+	client := connect(t, h, addr)
+	idle := []net.Conn{}
+	for i := 0; i < 40; i++ {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idle = append(idle, c)
+	}
+	time.Sleep(200 * time.Millisecond)
+	open := 0
+	for _, c := range idle {
+		c.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+		if _, err := c.Read(make([]byte, 1)); err != nil {
+			if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+				open++
+			}
+		}
+		c.Close()
+	}
+	if open > 16 {
+		t.Fatalf("one address held %d connections", open)
+	}
+	time.Sleep(200 * time.Millisecond)
+	client.send(t, Request{Op: "watch"}) // Slots are returned.
 }

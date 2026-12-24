@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -44,7 +46,8 @@ func SanitizeFileName(raw string) string {
 	}
 	var b strings.Builder
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+		// Direction marks can disguise a name: "photo\u202egpj.exe" reads as "photoexe.jpg".
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			continue
 		}
 		switch r {
@@ -74,7 +77,8 @@ func SanitizeFileName(raw string) string {
 	if len(stemRunes) > 100 {
 		stem = string(stemRunes[:100])
 	}
-	return stem + ext
+	// Shortening may expose a new trailing dot or space, which Windows drops silently.
+	return strings.TrimRight(stem+ext, ". ")
 }
 
 func humanBytes(n int) string {
@@ -150,6 +154,19 @@ func SaveUniqueFile(dir, rawName string, src io.Reader, expectedSize int) (strin
 // found and removed by the next startHub.
 func spoolPath(identity string) string {
 	return filepath.Join(filepath.Dir(identity), "spool")
+}
+
+// markReceived labels a saved file like a browser download, so that Gatekeeper and
+// SmartScreen check it before it can run. Failure is harmless: not every disk
+// supports the label.
+func markReceived(path string) {
+	switch runtime.GOOS {
+	case "darwin":
+		value := fmt.Sprintf("0081;%x;ClipBridge;", time.Now().Unix())
+		_ = exec.Command("/usr/bin/xattr", "-w", "com.apple.quarantine", value, path).Run()
+	case "windows":
+		_ = os.WriteFile(path+":Zone.Identifier", []byte("[ZoneTransfer]\r\nZoneId=3\r\n"), 0600)
+	}
 }
 
 func (h *hub) ensureSpoolDir() (string, error) {

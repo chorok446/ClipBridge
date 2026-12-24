@@ -536,6 +536,28 @@ func readBytesHandle(data uintptr, maxBytes uintptr) []byte {
 	return buf
 }
 
+// protectedByApp reports the marks that password managers and browsers put on secrets.
+// The clipboard must be open.
+func protectedByApp() bool {
+	format := func(name string) uintptr {
+		p := str(name)
+		defer runtime.KeepAlive(p)
+		id, _, _ := user.NewProc("RegisterClipboardFormatW").Call(uintptr(unsafe.Pointer(p)))
+		return id
+	}
+	if has, _, _ := available.Call(format("Clipboard Viewer Ignore")); has != 0 {
+		return true
+	}
+	for _, name := range []string{"CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"} {
+		if h, _, _ := getData.Call(format(name)); h != 0 {
+			if b := readBytesHandle(h, 64); len(b) >= 4 && b[0]|b[1]|b[2]|b[3] == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func readClipboard(automatic bool) {
 	if ok, _, _ := openBoard.Call(window); ok == 0 {
 		if !automatic {
@@ -545,13 +567,17 @@ func readClipboard(automatic bool) {
 	}
 	defer closeBoard.Call()
 	previous, _, _ = seq.Call()
+	protected := protectedByApp()
 	for _, format := range []uintptr{origin, exclude, 15} {
 		if found, _, _ := available.Call(format); found != 0 {
-			if !automatic {
-				setStatus(core.T("보호되었거나 이미 받은 항목입니다."))
-			}
-			return
+			protected = true
 		}
+	}
+	if protected {
+		if !automatic {
+			setStatus(core.T("보호되었거나 이미 받은 항목입니다."))
+		}
+		return
 	}
 	data, _, _ := getData.Call(cfText)
 	if data != 0 {
@@ -869,7 +895,16 @@ func confirm(question string) bool {
 	return answer == 1
 }
 
+// systemLibrariesOnly stops Windows from loading a DLL that someone planted next to
+// the app, for example in the Downloads folder. Call it before using other libraries.
+func systemLibrariesOnly() {
+	if set := kernel.NewProc("SetDefaultDllDirectories"); set.Find() == nil {
+		set.Call(0x800) // LOAD_LIBRARY_SEARCH_SYSTEM32
+	}
+}
+
 func main() {
+	systemLibrariesOnly()
 	runtime.LockOSThread()
 	go core.CleanUpdate()
 	instance, _, _ = kernel.NewProc("GetModuleHandleW").Call(0)
