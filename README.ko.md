@@ -150,6 +150,10 @@ Go 표준 라이브러리로 허브와 Windows 앱을, SwiftPM과 SwiftUI로 Mac
 - 배포하려면 `core/VERSION`을 올려 병합한 뒤, 서명 키가 있는 Mac의 최신 main에서 `./script/release.sh v0.4.0`처럼 같은 버전의 태그를 지정합니다. 로컬에서 서명한 APK를 초안에 넣고 태그를 올리면 Actions가 서명을 확인하고 나머지 파일과 SHA-256 목록을 게시합니다. 게시한 버전은 각 기기의 업데이트로 바로 표시됩니다.
 - 릴리스 작업 실패 시 초안을 유지하고 실패 원인을 수정합니다. 이전 데스크톱 버전은 이전 릴리스에서 복원할 수 있습니다. Android에서 다운그레이드 대신 기존 소스를 수정해 더 높은 versionCode로 다시 배포하세요.
 
+## 도움말과 기여
+
+[위키](https://github.com/chorok446/ClipBridge/wiki/Home-ko)에 설치 안내, 문제 해결, 기술 문서가 있습니다. 버그를 제보하거나 변경을 보내려면 [기여 안내](CONTRIBUTING.ko.md)를 읽어 주세요. 보안 문제는 [비공개로 제보](SECURITY.md#한국어)해 주세요.
+
 ## 라이선스
 
 [MIT](LICENSE). 배포 파일에 포함된 Go와 Kotlin 구성 요소의 고지는 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)에 있습니다.
