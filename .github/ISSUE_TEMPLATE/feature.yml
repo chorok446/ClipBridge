@@ -1,0 +1,29 @@
+name: Feature idea · 기능 제안
+description: Suggest an improvement. 개선할 점을 제안할 때
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do · 하려는 일
+      description: Describe the situation, not only the solution. 해결 방법보다 어떤 상황인지 먼저 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea · 제안
+  - type: checkboxes
+    id: where
+    attributes:
+      label: Platforms · 대상
+      options:
+        - label: Galaxy / Android
+        - label: Mac
+        - label: Windows
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help · 참여
+      options:
+        - label: I could work on this · 직접 만들어 볼 수 있습니다

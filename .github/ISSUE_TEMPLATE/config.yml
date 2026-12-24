@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem · 보안 문제
+    url: https://github.com/chorok446/ClipBridge/security/advisories/new
+    about: Report privately, not as an issue. 이슈 대신 비공개로 제보해 주세요.
+  - name: Help and troubleshooting · 사용법과 문제 해결
+    url: https://github.com/chorok446/ClipBridge/wiki
+    about: Setup guide and answers to common problems. 설치 안내와 자주 겪는 문제입니다.

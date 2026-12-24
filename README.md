@@ -109,6 +109,10 @@ You need Go 1.24 or later, JDK 21, Kotlin 2.1.20, Android SDK Platform 36 with B
 
 Test records and emulator instructions are in the [Korean README](README.ko.md#개발-및-검증).
 
+## Help and contributing
+
+The [wiki](https://github.com/chorok446/ClipBridge/wiki) has a setup guide, troubleshooting and technical documents. To report a bug or send a change, read [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems [privately](SECURITY.md#english).
+
 ## License
 
 [MIT](LICENSE). Notices for the bundled Go and Kotlin components are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
