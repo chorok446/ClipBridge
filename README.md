@@ -27,6 +27,8 @@ Share your clipboard, links and files between a Galaxy phone, Macs and Windows P
 - **전송 대상** (Target device) applies to files and links. Text and images always go to every connected device.
 - To receive automatically, turn on **받기만 자동** (Receive only) or **양방향 자동** (Both ways) on Mac, **자동 받기** (Auto receive) on Windows, or **양방향** (Both ways) on Galaxy. An incoming link opens in the browser immediately.
 - If automatic receiving was off, pick the file from the history within 10 minutes.
+- Copying a single photo file in Finder also sends the image. Use **파일 보내기** for several files or other types.
+- Galaxy receives automatically only while unlocked. Anything copied while it was locked arrives if you unlock it within two minutes.
 - When sharing a photo from Galaxy, **이미지 보내기** (Send image) sends a copy without metadata to the clipboard. **원본 파일로 보내기** (Send original file) keeps everything, including the location.
 
 ## Getting started

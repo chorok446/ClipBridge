@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 enum Clipboard {
     static let source = NSPasteboard.PasteboardType("kr.clipbridge.origin")
@@ -20,7 +21,9 @@ enum Clipboard {
 
     static func image(_ board: NSPasteboard) -> Data? {
         let types = Set((board.types ?? []).map(\.rawValue))
-        guard types.isDisjoint(with: privateFormats) else { return nil }
+        guard types.isDisjoint(with: privateFormats.subtracting(["public.file-url"])) else { return nil }
+        // Finder also offers the file's icon and name, so read a copied photo from the file itself.
+        if types.contains("public.file-url") { return imageFile(board) }
         let jpegType = NSPasteboard.PasteboardType("public.jpeg")
         var raw: Data?
         var preferPNG = true
@@ -34,9 +37,31 @@ enum Clipboard {
             raw = tiff
             preferPNG = true
         }
-        guard let data = raw,
-              let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil),
+        guard let data = raw, let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return encode(src, preferPNG: preferPNG)
+    }
+
+    private static func imageFile(_ board: NSPasteboard) -> Data? {
+        guard board.pasteboardItems?.count == 1,
+              let url = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first,
+              let info = try? url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey]),
+              let type = info.contentType, type.conforms(to: .image),
+              let size = info.fileSize, size <= 100 << 20,
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return encode(src, preferPNG: !type.conforms(to: .jpeg) && !type.conforms(to: .heic) && !type.conforms(to: .heif))
+    }
+
+    // Draws pixels only, so camera metadata such as the location is never sent.
+    private static func encode(_ src: CGImageSource, preferPNG: Bool) -> Data? {
+        let info = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+        let rotated = (info?[kCGImagePropertyOrientation] as? Int ?? 1) != 1
+        let upright: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 8192
+        ]
+        guard let cg = rotated ? CGImageSourceCreateThumbnailAtIndex(src, 0, upright as CFDictionary)
+                               : CGImageSourceCreateImageAtIndex(src, 0, nil),
               cg.width >= 1, cg.height >= 1 else { return nil }
         let hasAlpha: Bool = {
             switch cg.alphaInfo {

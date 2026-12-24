@@ -295,7 +295,8 @@ class ClipboardService : AccessibilityService() {
                     if (s !== session) return@post
                     if (failures == 0) notice(s, "허브 연결 끊김 · 재시도 중")
                     val delay = min(30000, 2000 shl min(4, failures))
-                    main.postDelayed({ watch(s, "", failures + 1) }, delay.toLong())
+                    // Keep the position: the hub still holds what was shared while disconnected.
+                    main.postDelayed({ watch(s, after, failures + 1) }, delay.toLong())
                 }
             }
         }

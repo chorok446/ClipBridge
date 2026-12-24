@@ -58,4 +58,29 @@ private func checkBoard(_ check: (Bool) -> Void) {
     // File URL copy in Finder must not be misdetected as an image pixel copy.
     board.setString("file:///tmp/photo.png", forType: .init("public.file-url"))
     check(Clipboard.image(board) == nil)
+    // A photo copied in Finder: sent upright, without location, and never as its icon or name.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let photo = dir.appendingPathComponent("photo.jpg"), note = dir.appendingPathComponent("note.txt")
+    let out = CGImageDestinationCreateWithURL(photo as CFURL, "public.jpeg" as CFString, 1, nil)!
+    let camera: [CFString: Any] = [
+        kCGImagePropertyOrientation: 6,
+        kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 37.5, kCGImagePropertyGPSLatitudeRef: "N"]
+    ]
+    CGImageDestinationAddImage(out, pixel.cgImage!, camera as CFDictionary)
+    check(CGImageDestinationFinalize(out))
+    try! Data("text".utf8).write(to: note)
+    board.clearContents()
+    board.writeObjects([photo as NSURL])
+    let sent = Clipboard.image(board).flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+    let info = sent.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+    check(info?[kCGImagePropertyPixelWidth] as? Int == 3 && info?[kCGImagePropertyPixelHeight] as? Int == 4)
+    check(info?[kCGImagePropertyGPSDictionary] == nil && Clipboard.text(board) == nil)
+    board.clearContents()
+    board.writeObjects([note as NSURL])
+    check(Clipboard.image(board) == nil && Clipboard.text(board) == nil)
+    board.clearContents()
+    board.writeObjects([photo as NSURL, note as NSURL])
+    check(Clipboard.image(board) == nil)
 }
