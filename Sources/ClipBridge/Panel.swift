@@ -47,7 +47,7 @@ private struct Flip: ToggleStyle {
         let on = configuration.isOn
         Button { configuration.isOn.toggle() } label: {
             ZStack(alignment: on ? .trailing : .leading) {
-                if on { Capsule().fill(track) } else { Capsule().strokeBorder(off, lineWidth: 2) }
+                if on { Capsule().fill(track) } else { RoundedRectangle(cornerRadius: 11.9).inset(by: 1).stroke(off, lineWidth: 2) }
                 Circle().fill(on ? knob : off).frame(width: 16, height: 16).padding(5)
             }.frame(width: 46, height: 26).contentShape(Rectangle())
         }.buttonStyle(.plain)
