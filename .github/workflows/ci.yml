@@ -1,0 +1,113 @@
+name: ClipBridge
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android and protocol
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Validate protocol, filters and Android APK
+        run: |
+          test -z "$(gofmt -l core cmd)"
+          go vet ./core ./cmd/bridge
+          go test -race ./core ./cmd/windows
+          ./script/android-check.sh
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          ./script/android.sh
+  windows:
+    name: Windows clipboard
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: stable
+          cache: false
+      - name: Test native clipboard and build GUI
+        shell: bash
+        run: |
+          go vet ./cmd/windows
+          go test -v ./cmd/windows
+          ./script/windows.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Windows
+          path: dist/ClipBridge.exe
+          if-no-files-found: error
+          retention-days: 7
+  mac:
+    name: macOS clipboard
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: stable
+          cache: false
+      - name: Test macOS clipboard and package app
+        run: |
+          ./script/build_and_run.sh --build-only
+          ./script/test-pasteboard.sh
+          codesign --verify --deep --strict dist/ClipBridge.app
+          ditto -c -k --keepParent dist/ClipBridge.app dist/ClipBridge-macOS.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macOS
+          path: dist/ClipBridge-macOS.zip
+          if-no-files-found: error
+          retention-days: 7
+  release:
+    name: Publish private release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [android, windows, mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - name: Verify staged Android signature and publish all three builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          draft=$(gh api "repos/$GH_REPO/releases" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.[] | select(.draft and .tag_name==$tag and .target_commitish==$sha)')
+          asset=$(jq -er '.assets[] | select(.name=="ClipBridge.apk").id' <<<"$draft")
+          gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$asset" > ClipBridge.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs ClipBridge.apk | grep -Fi 'certificate SHA-256 digest: 8d220f4293192f47bd421cc0b7d2b1648392d58d42b21799f2dacc698637c0d2'
+          sha256sum ClipBridge.apk ClipBridge.exe ClipBridge-macOS.zip > SHA256SUMS.txt
+          gh release upload "$tag" ClipBridge.exe ClipBridge-macOS.zip SHA256SUMS.txt --clobber
+          gh release edit "$tag" --draft=false --latest
