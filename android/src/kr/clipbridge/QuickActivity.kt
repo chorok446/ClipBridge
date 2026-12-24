@@ -12,7 +12,7 @@ class QuickActivity : Activity() {
         super.onCreate(state)
         val v = TextView(this).apply {
             setPadding(64, 52, 64, 52)
-            text = "ClipBridge  ·  연결 중…"
+            text = tr("ClipBridge  ·  연결 중…", "ClipBridge  ·  Connecting…")
         }
         setContentView(v)
     }

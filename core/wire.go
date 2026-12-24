@@ -43,6 +43,7 @@ type HistoryItem struct {
 	Kind    string `json:"kind"`
 	Preview string `json:"preview"`
 	URL     string `json:"url,omitempty"`
+	From    string `json:"from,omitempty"`
 	Size    int    `json:"size,omitempty"`
 	At      int64  `json:"at"`
 }
@@ -66,6 +67,7 @@ type Request struct {
 	Target string `json:"target,omitempty"`
 	Device string `json:"device,omitempty"`
 	Name   string `json:"name,omitempty"`
+	Lang   string `json:"lang,omitempty"` // "en" translates errors and previews in the reply
 }
 
 type Reply struct {
@@ -78,6 +80,7 @@ type Reply struct {
 	Text    string        `json:"text,omitempty"`
 	OpenURL string        `json:"openUrl,omitempty"`
 	File    *FileInfo     `json:"file,omitempty"`
+	From    string        `json:"from,omitempty"`
 	History []HistoryItem `json:"history,omitempty"`
 	Devices []DeviceInfo  `json:"devices,omitempty"`
 }

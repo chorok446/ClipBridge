@@ -7,6 +7,12 @@ internal object AutoPolicy {
     const val OFF = 0
     const val SEND = 1
     const val BOTH = 2
+    const val RECEIVE = 3
+
+    fun sends(mode: Int): Boolean = mode == SEND || mode == BOTH
+    fun receives(mode: Int): Boolean = mode == RECEIVE || mode == BOTH
+    fun mode(send: Boolean, receive: Boolean): Int =
+        if (send) (if (receive) BOTH else SEND) else (if (receive) RECEIVE else OFF)
 
     private val NUMERIC_CODE = Regex("[0-9][0-9 -]{2,12}[0-9]")
     private val PAIR_CODE = Regex("(?i)(?:[A-Z2-7]{4}-?){4}[0-9]{6}")

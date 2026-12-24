@@ -68,14 +68,14 @@ internal object Update {
 
     fun install(a: Activity, release: Release, status: (String) -> Unit) {
         if (!a.packageManager.canRequestPackageInstalls()) {
-            status("ClipBridge의 앱 설치를 허용한 뒤 업데이트를 다시 누르세요.")
+            status(tr("ClipBridge의 앱 설치를 허용한 뒤 업데이트를 다시 누르세요.", "Allow ClipBridge to install apps, then tap Install again."))
             try {
                 a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
             } catch (_: RuntimeException) {
             }
             return
         }
-        status("업데이트 내려받는 중 · ${release.version}")
+        status(tr("업데이트 내려받는 중 · ${release.version}", "Downloading version ${release.version}"))
         val app = a.applicationContext
         io.execute {
             val installer = app.packageManager.packageInstaller
@@ -114,10 +114,10 @@ internal object Update {
                         PendingIntent.getBroadcast(app, id, Intent(app, UpdateReceiver::class.java), flags).intentSender
                     )
                 }
-                main.post { status("설치 준비 완료 · 확인 창이 나오면 업데이트를 누르세요.") }
+                main.post { status(tr("설치 준비 완료 · 확인 창이 나오면 업데이트를 누르세요.", "Ready to install · Confirm if Android asks.")) }
             } catch (_: Exception) {
                 if (id >= 0) runCatching { installer.abandonSession(id) }
-                main.post { status("업데이트 실패 · 인터넷 연결을 확인하고 다시 시도하세요.") }
+                main.post { status(tr("업데이트 실패 · 인터넷 연결을 확인하고 다시 시도하세요.", "Update failed · Check your internet connection and try again.")) }
             }
         }
     }
@@ -132,13 +132,13 @@ class UpdateReceiver : BroadcastReceiver() {
                 try {
                     c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 } catch (_: RuntimeException) {
-                    Toast.makeText(c, "ClipBridge를 열고 업데이트를 다시 누르세요.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(c, tr("ClipBridge를 열고 업데이트를 다시 누르세요.", "Open ClipBridge and tap Install again."), Toast.LENGTH_LONG).show()
                 }
             }
             PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                Toast.makeText(c, "서명이 다르거나 호환되지 않아 업데이트하지 않았습니다.", Toast.LENGTH_LONG).show()
-            else -> Toast.makeText(c, "업데이트를 설치하지 못했습니다.", Toast.LENGTH_LONG).show()
+                Toast.makeText(c, tr("서명이 다르거나 호환되지 않아 업데이트하지 않았습니다.", "Not updated: the signature differs or the app is incompatible."), Toast.LENGTH_LONG).show()
+            else -> Toast.makeText(c, tr("업데이트를 설치하지 못했습니다.", "Couldn't install the update."), Toast.LENGTH_LONG).show()
         }
     }
 }

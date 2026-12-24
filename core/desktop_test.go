@@ -34,7 +34,7 @@ func TestAutoIsOptInAndStops(t *testing.T) {
 			}
 		}
 	}
-	wait(func(e Event) bool { return e.Kind == "status" && strings.Contains(e.Value, "연결됨") })
+	wait(func(e Event) bool { return e.Kind == "link" && e.Value == "connected" })
 	remote.send(t, Request{Op: "put", Text: "new"})
 	wait(func(e Event) bool { return e.Kind == "autoClip" && e.Value == "new" })
 	d.handle(Command{Op: "auto", Auto: false})
@@ -85,7 +85,7 @@ func TestSharingPersistenceAcrossRestart(t *testing.T) {
 			if e.Kind == "mode" && e.Sharing == 2 {
 				gotMode = true
 			}
-			if e.Kind == "status" && strings.Contains(e.Value, "연결됨") {
+			if e.Kind == "link" && e.Value == "connected" {
 				gotConnected = true
 			}
 		case <-timeout:
@@ -105,5 +105,48 @@ func TestSharingPersistenceAcrossRestart(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("did not auto-receive after restart")
 		}
+	}
+}
+
+func TestSendOnlyKeepsHistoryLiveWithoutReceiving(t *testing.T) {
+	h, addr := testHub(t)
+	phone := connect(t, h, addr)
+	phone.send(t, Request{Op: "devices", Device: "Galaxy S25"})
+	events := make(chan Event, 64)
+	d := &Desktop{dir: t.TempDir(), hub: h, config: prefs{Mode: "hub"}, emit: func(e Event) { events <- e }}
+	next := func(kind string) Event {
+		t.Helper()
+		timeout := time.After(2 * time.Second)
+		for {
+			select {
+			case e := <-events:
+				if e.Kind == "autoClip" && kind != "autoClip" {
+					t.Fatal("applied a clip while receiving is off")
+				}
+				if e.Kind == kind {
+					return e
+				}
+			case <-timeout:
+				t.Fatalf("no %s event", kind)
+			}
+		}
+	}
+	d.handle(Command{Op: "auto", Sharing: shareSend})
+	if next("link").Value != "connected" || !d.auto {
+		t.Fatal("send-only mode must stay connected and allow automatic sending")
+	}
+	next("history")
+	phone.send(t, Request{Op: "put", Text: "from phone"})
+	if list := next("history").History; len(list) != 1 || list[0].From != "Galaxy S25" {
+		t.Fatalf("history source: %+v", list)
+	}
+	d.handle(Command{Op: "auto", Sharing: shareBoth})
+	next("link")
+	phone.send(t, Request{Op: "put", Text: "again"})
+	if e := next("autoClip"); e.Value != "again" || e.From != "Galaxy S25" {
+		t.Fatalf("clip source: %+v", e)
+	}
+	if own := phone.send(t, Request{Op: "history"}).History[0]; own.From != "" {
+		t.Fatalf("own item must not name a source: %+v", own)
 	}
 }

@@ -31,7 +31,7 @@ internal object ClipFile {
     }
 
     fun send(c: Context, host: String, pin: String, token: String, uri: Uri, target: String) {
-        if (uri.scheme != "content") throw Rejected("이 앱이 공유한 파일은 읽을 수 없습니다.")
+        if (uri.scheme != "content") throw Rejected(tr("이 앱이 공유한 파일은 읽을 수 없습니다.", "Files shared by this app can't be read."))
         // Providers may report a wrong or missing size, so copy first and announce the exact length.
         val temp = File.createTempFile("send-", null, c.cacheDir)
         try {
@@ -39,7 +39,7 @@ internal object ClipFile {
                 c.contentResolver.openInputStream(uri)
             } catch (_: SecurityException) {
                 null
-            } ?: throw Rejected("파일을 읽지 못했습니다. 다시 선택하세요.")
+            } ?: throw Rejected(tr("파일을 읽지 못했습니다. 다시 선택하세요.", "Couldn't read the file. Choose it again."))
             source.use { input ->
                 temp.outputStream().use { out ->
                     val buffer = ByteArray(65536)
@@ -48,16 +48,16 @@ internal object ClipFile {
                         val n = input.read(buffer)
                         if (n < 0) break
                         total += n
-                        if (total > MAX_BYTES) throw Rejected("100 MiB 이하의 파일만 보낼 수 있습니다.")
+                        if (total > MAX_BYTES) throw Rejected(tr("100 MiB 이하의 파일만 보낼 수 있습니다.", "Files can be up to 100 MiB."))
                         out.write(buffer, 0, n)
                     }
-                    if (total == 0L) throw Rejected("빈 파일은 보낼 수 없습니다.")
+                    if (total == 0L) throw Rejected(tr("빈 파일은 보낼 수 없습니다.", "Empty files can't be sent."))
                 }
             }
             val req = JSONObject()
                 .put("op", "putFile")
                 .put("token", token)
-                .put("device", Transfer.deviceName())
+                .put("device", Transfer.deviceName()).put("lang", tr("ko", "en"))
                 .put("name", displayName(c, uri))
                 .put("size", temp.length())
             if (target.isNotEmpty()) req.put("target", target)
@@ -75,7 +75,7 @@ internal object ClipFile {
         val req = JSONObject()
             .put("op", "getFile")
             .put("token", token)
-            .put("device", Transfer.deviceName())
+            .put("device", Transfer.deviceName()).put("lang", tr("ko", "en"))
             .put("itemId", id)
         var item: Uri? = null
         var saved: String? = null

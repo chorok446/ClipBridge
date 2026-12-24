@@ -37,7 +37,7 @@ class ClipboardService : AccessibilityService() {
             val req = JSONObject()
                 .put("op", op)
                 .put("token", token)
-                .put("device", Transfer.deviceName())
+                .put("device", Transfer.deviceName()).put("lang", tr("ko", "en"))
                 .put(key, value)
             return JSONObject(Wire.exchange(host, 48321, pin, false, req.toString(), op == "watch", calls).response)
         }
@@ -46,7 +46,7 @@ class ClipboardService : AccessibilityService() {
             val req = JSONObject()
                 .put("op", "watch")
                 .put("token", token)
-                .put("device", Transfer.deviceName())
+                .put("device", Transfer.deviceName()).put("lang", tr("ko", "en"))
                 .put("after", after)
                 .put("images", true)
             return Wire.exchange(host, 48321, pin, false, req.toString(), true, calls)
@@ -73,7 +73,7 @@ class ClipboardService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         active = this
-        val channel = NotificationChannel(CHANNEL, "클립보드 자동 공유", NotificationManager.IMPORTANCE_LOW).apply {
+        val channel = NotificationChannel(CHANNEL, tr("클립보드 자동 공유", "Automatic clipboard sharing"), NotificationManager.IMPORTANCE_LOW).apply {
             setShowBadge(false)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -91,8 +91,8 @@ class ClipboardService : AccessibilityService() {
         )
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("ClipBridge $version 업데이트")
-            .setContentText("앱을 열어 ‘새 버전 설치’를 누르세요.")
+            .setContentTitle(tr("ClipBridge $version 업데이트", "ClipBridge $version is available"))
+            .setContentText(tr("앱을 열어 ‘새 버전 설치’를 누르세요.", "Open the app's settings to install it."))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
@@ -112,7 +112,7 @@ class ClipboardService : AccessibilityService() {
         var currentMode = mode(this)
         if (Transfer.host(this).isEmpty()) currentMode = AutoPolicy.OFF
         serviceInfo?.let { info ->
-            info.eventTypes = if (currentMode == AutoPolicy.OFF) 0 else EVENTS
+            info.eventTypes = if (AutoPolicy.sends(currentMode)) EVENTS else 0
             serviceInfo = info
         }
         if (currentMode == AutoPolicy.OFF) return
@@ -121,12 +121,14 @@ class ClipboardService : AccessibilityService() {
         lastStamp = 0
         lastTrigger = 0
         quietUntil = 0
-        notice(s, if (currentMode == AutoPolicy.BOTH) "허브 연결 중" else "복사 동작을 기다리는 중")
-        if (currentMode == AutoPolicy.BOTH) watch(s, "", 0)
+        notice(s, if (AutoPolicy.receives(currentMode)) tr("허브 연결 중", "Connecting to the hub") else tr("복사 동작을 기다리는 중", "Waiting for you to copy something"))
+        if (AutoPolicy.receives(currentMode)) watch(s, "", 0)
     }
 
     private fun notice(s: Session, status: String) {
         if (session !== s) return
+        latest = status
+        listener?.invoke(status)
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -136,14 +138,18 @@ class ClipboardService : AccessibilityService() {
         val stop = PendingIntent.getBroadcast(this, 0, Intent(this, StopReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_share)
-            .setContentTitle(if (s.mode == AutoPolicy.BOTH) "ClipBridge · 양방향 자동 공유" else "ClipBridge · 자동 보내기")
+            .setContentTitle(when (s.mode) {
+                AutoPolicy.BOTH -> tr("ClipBridge · 자동 보내기와 받기", "ClipBridge · Auto send and receive")
+                AutoPolicy.RECEIVE -> tr("ClipBridge · 자동 받기", "ClipBridge · Auto receive")
+                else -> tr("ClipBridge · 자동 보내기", "ClipBridge · Auto send")
+            })
             .setContentText(status)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(Notification.Action.Builder(null, "자동 공유 중지", stop).build())
+            .addAction(Notification.Action.Builder(null, tr("자동 공유 중지", "Stop automatic sharing"), stop).build())
             .build()
         getSystemService(NotificationManager::class.java).notify(NOTICE, n)
     }
@@ -182,7 +188,7 @@ class ClipboardService : AccessibilityService() {
                         .putExtra("event", at)
                 )
             } catch (_: RuntimeException) {
-                notice(s, "자동 읽기 제한 · 빠른 설정의 보내기를 사용하세요")
+                notice(s, tr("자동 읽기 제한 · 빠른 설정의 보내기를 사용하세요", "Couldn't read the clipboard · Use the Quick Settings tile"))
             }
         }, 180)
     }
@@ -200,9 +206,9 @@ class ClipboardService : AccessibilityService() {
         ) return
         try {
             val r = Transfer.upload(s.host, s.pin, s.token, s.calls, data)
-            main.post { notice(s, if (r.has("id")) "이미지를 보냈습니다" else "이미지 전송 실패 · 허브를 업데이트하세요") }
+            main.post { notice(s, if (r.has("id")) tr("이미지를 보냈습니다", "Image sent") else tr("이미지 전송 실패 · 허브를 업데이트하세요", "Couldn't send the image · Update the hub")) }
         } catch (_: Exception) {
-            main.post { notice(s, "이미지 전송 실패 · 네트워크와 허브를 확인하세요") }
+            main.post { notice(s, tr("이미지 전송 실패 · 네트워크와 허브를 확인하세요", "Couldn't send the image · Check the network and hub")) }
         }
     }
 
@@ -218,21 +224,22 @@ class ClipboardService : AccessibilityService() {
                 val res = s.watchCall(after)
                 val r = JSONObject(res.response)
                 if (r.has("error")) {
-                    main.post { notice(s, "허브에서 연결을 해제했습니다. 다시 등록하세요.") }
+                    main.post { notice(s, tr("허브에서 연결을 해제했습니다. 다시 등록하세요.", "The hub removed this device. Connect it again.")) }
                     return@execute
                 }
                 val next = r.getString("id")
                 val text = r.optString("text", "")
                 val openUrl = r.optString("openUrl", "")
+                val from = r.optString("from", "").let { if (it.isEmpty()) "" else it.substringAfterLast(" · ") + " · " }
                 val image = res.binary
                 val file = r.optJSONObject("file")
                 if (after.isNotEmpty() && next != after && file != null) {
-                    main.post { notice(s, "파일 받는 중 · ${file.optString("name")}") }
+                    main.post { notice(s, tr("파일 받는 중 · ", "Receiving file · ") + file.optString("name")) }
                     val result = try {
-                        "파일을 받았습니다 · 다운로드/ClipBridge/" +
+                        tr("${from}파일을 받았습니다 · ", "${from}File received · ") +
                             ClipFile.receive(this, s.host, s.pin, s.token, file.getString("id"), s.calls)
                     } catch (_: Exception) {
-                        "파일 받기 실패 · 앱의 최근 공유 기록에서 다시 받으세요"
+                        tr("파일 받기 실패 · 앱의 최근 공유 기록에서 다시 받으세요", "Couldn't receive the file · Try again from Recent in the app")
                     }
                     // Advance even if the screen locked meanwhile, or the file would be saved twice.
                     main.post {
@@ -248,7 +255,7 @@ class ClipboardService : AccessibilityService() {
                         watch(s, after, failures)
                         return@post
                     }
-                    if (after.isEmpty() || failures > 0) notice(s, "허브에 연결됨")
+                    if (after.isEmpty() || failures > 0) notice(s, tr("허브에 연결됨", "Connected to the hub"))
                     if (after.isNotEmpty() && next != after) {
                         val validUrl = Transfer.extractUrl(openUrl)
                         if (validUrl != null && validUrl == openUrl) {
@@ -257,10 +264,10 @@ class ClipboardService : AccessibilityService() {
                                     Intent(Intent.ACTION_VIEW, Uri.parse(validUrl))
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
-                                notice(s, "원격 기기에서 보낸 링크를 열었습니다")
+                                notice(s, tr("${from}링크를 열었습니다", "${from}Link opened"))
                             } catch (_: Exception) {
                                 ClipText.write(getSystemService(ClipboardManager::class.java), validUrl)
-                                notice(s, "받은 링크를 클립보드에 복사했습니다")
+                                notice(s, tr("받은 링크를 클립보드에 복사했습니다", "Received link copied to the clipboard"))
                             }
                         } else if (image != null && image.isNotEmpty()) {
                             quietUntil = SystemClock.uptimeMillis() + 1100
@@ -270,21 +277,21 @@ class ClipboardService : AccessibilityService() {
                                     getSystemService(ClipboardManager::class.java),
                                     image
                                 )
-                                notice(s, if (ok) "새 이미지를 받았습니다" else "이미지 저장 실패 · 수동 받기를 사용하세요")
+                                notice(s, if (ok) tr("${from}이미지를 받았습니다", "${from}Image received") else tr("이미지 저장 실패 · 수동 받기를 사용하세요", "Couldn't save the image · Receive it manually"))
                             } catch (_: RuntimeException) {
-                                notice(s, "자동 수신 제한 · 빠른 설정의 받기를 사용하세요")
+                                notice(s, tr("자동 수신 제한 · 빠른 설정의 받기를 사용하세요", "Couldn't write to the clipboard · Use the Quick Settings tile"))
                             }
                         } else if (text.isNotEmpty()) {
                             if (AutoPolicy.eligible(text)) {
                                 quietUntil = SystemClock.uptimeMillis() + 1100
                                 try {
                                     ClipText.write(getSystemService(ClipboardManager::class.java), text)
-                                    notice(s, "새 복사본을 받았습니다")
+                                    notice(s, tr("${from}글을 받았습니다", "${from}Text received"))
                                 } catch (_: RuntimeException) {
-                                    notice(s, "자동 수신 제한 · 빠른 설정의 받기를 사용하세요")
+                                    notice(s, tr("자동 수신 제한 · 빠른 설정의 받기를 사용하세요", "Couldn't write to the clipboard · Use the Quick Settings tile"))
                                 }
                             } else {
-                                notice(s, "보호 대상 항목은 수동으로 받으세요")
+                                notice(s, tr("보호 대상 항목은 수동으로 받으세요", "Protected item skipped · Receive it manually"))
                             }
                         }
                     }
@@ -293,7 +300,7 @@ class ClipboardService : AccessibilityService() {
             } catch (_: Exception) {
                 main.post {
                     if (s !== session) return@post
-                    if (failures == 0) notice(s, "허브 연결 끊김 · 재시도 중")
+                    if (failures == 0) notice(s, tr("허브 연결 끊김 · 재시도 중", "Hub connection lost · Retrying"))
                     val delay = min(30000, 2000 shl min(4, failures))
                     // Keep the position: the hub still holds what was shared while disconnected.
                     main.postDelayed({ watch(s, after, failures + 1) }, delay.toLong())
@@ -321,6 +328,9 @@ class ClipboardService : AccessibilityService() {
         private const val UPDATE_NOTICE = 2002
         @Volatile
         private var active: ClipboardService? = null
+        var latest = "" // Main thread only, like listener.
+            private set
+        var listener: ((String) -> Unit)? = null
 
         @Suppress("DEPRECATION")
         private const val EVENTS = AccessibilityEvent.TYPE_VIEW_CLICKED or
@@ -354,6 +364,7 @@ class ClipboardService : AccessibilityService() {
             val service = active ?: return
             if (!a.hasWindowFocus() || !unlocked(a)) return
             val s = service.session ?: return
+            if (!AutoPolicy.sends(s.mode)) return
             if (s.start != a.intent.getLongExtra("start", -1)) return
             val event = a.intent.getLongExtra("event", 0)
             val now = System.currentTimeMillis()
@@ -375,7 +386,7 @@ class ClipboardService : AccessibilityService() {
                 }
                 val text = ClipText.plain(clip)
                 if (text == null || !AutoPolicy.eligible(text)) {
-                    service.notice(s, "민감하거나 지원하지 않는 항목을 건너뛰었습니다")
+                    service.notice(s, tr("민감하거나 지원하지 않는 항목을 건너뛰었습니다", "Skipped a sensitive or unsupported item"))
                     return
                 }
                 val stamp = description.timestamp
@@ -385,14 +396,14 @@ class ClipboardService : AccessibilityService() {
                     try {
                         val r = s.call("put", "text", text)
                         service.main.post {
-                            service.notice(s, if (r.has("error")) "전송 거부 · 연결 확인 필요" else "최근 복사본을 보냈습니다")
+                            service.notice(s, if (r.has("error")) tr("전송 거부 · 연결 확인 필요", "The hub refused it · Check the connection") else tr("최근 복사본을 보냈습니다", "Clipboard sent"))
                         }
                     } catch (_: Exception) {
-                        service.main.post { service.notice(s, "전송 실패 · 네트워크와 허브를 확인하세요") }
+                        service.main.post { service.notice(s, tr("전송 실패 · 네트워크와 허브를 확인하세요", "Couldn't send · Check the network and hub")) }
                     }
                 }
             } catch (_: SecurityException) {
-                service.notice(s, "자동 읽기 제한 · 빠른 설정의 보내기를 사용하세요")
+                service.notice(s, tr("자동 읽기 제한 · 빠른 설정의 보내기를 사용하세요", "Couldn't read the clipboard · Use the Quick Settings tile"))
             }
         }
     }
