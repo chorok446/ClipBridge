@@ -330,6 +330,7 @@ func refresh() {
 	visible(codeBox, page == pagePair)
 	visible(list, page == pageHome && len(historyItems) > 0)
 	user.NewProc("RedrawWindow").Call(window, 0, 0, 0x0085) // INVALIDATE | ERASE | ALLCHILDREN
+	updateTray()
 }
 
 func open(next int) {
@@ -713,6 +714,7 @@ func setTheme() {
 	bgBrush, _, _ = gdi.NewProc("CreateSolidBrush").Call(colorref(theme.bg))
 	boxBrush, _, _ = gdi.NewProc("CreateSolidBrush").Call(colorref(theme.soft))
 	brushes = []uintptr{bgBrush, boxBrush}
+	themeMenus()
 	value := uint32(checkState(dark))
 	dwm.NewProc("DwmSetWindowAttribute").Call(window, 20, uintptr(unsafe.Pointer(&value)), 4)
 	name := str(listTheme)
@@ -735,11 +737,55 @@ func startGraphics() {
 	core.English = lang&0x3ff != 0x12 // LANG_KOREAN
 }
 
+// loadIcon reads an icon drawn by script/icon at the size Windows asks for.
+func loadIcon(id, metric uintptr) uintptr {
+	size, _, _ := user.NewProc("GetSystemMetrics").Call(metric)
+	if get := user.NewProc("GetSystemMetricsForDpi"); get.Find() == nil {
+		size, _, _ = get.Call(metric, uintptr(dpi))
+	}
+	icon, _, _ := user.NewProc("LoadImageW").Call(instance, id, 1, size, size, 0)
+	return icon
+}
+
+func loadTrayIcons() {
+	for i := range trayIcons {
+		if old := trayIcons[i]; old != 0 {
+			user.NewProc("DestroyIcon").Call(old)
+		}
+		trayIcons[i] = loadIcon(uintptr(i+1), 49) // SM_CXSMICON
+	}
+}
+
+// Menus follow the app theme through two unnamed uxtheme functions, available
+// since Windows 10 1903. Older versions keep the light menu.
+func themeMenus() {
+	var major, minor, build uint32
+	syscall.NewLazyDLL("ntdll.dll").NewProc("RtlGetNtVersionNumbers").Call(uintptr(unsafe.Pointer(&major)), uintptr(unsafe.Pointer(&minor)), uintptr(unsafe.Pointer(&build)))
+	if build&0xffff < 18362 {
+		return
+	}
+	library := syscall.NewLazyDLL("uxtheme.dll")
+	if library.Load() != nil {
+		return
+	}
+	find := kernel.NewProc("GetProcAddress")
+	mode := uintptr(3) // Force light
+	if dark {
+		mode = 2 // Force dark
+	}
+	if set, _, _ := find.Call(library.Handle(), 135); set != 0 {
+		syscall.SyscallN(set, mode)
+	}
+	if flush, _, _ := find.Call(library.Handle(), 136); flush != 0 {
+		syscall.SyscallN(flush)
+	}
+}
+
 func openWindow() bool {
 	cursor, _, _ := user.NewProc("LoadCursorW").Call(0, 32512)
-	appIcon, _, _ = user.NewProc("LoadIconW").Call(0, 32512)
+	appIcon = loadIcon(1, 11) // SM_CXICON
 	name := str("ClipBridge.Native.Window")
-	info := class{Proc: syscall.NewCallback(handler), Instance: instance, Icon: appIcon, SmallIcon: appIcon, Cursor: cursor, Name: name}
+	info := class{Proc: syscall.NewCallback(handler), Instance: instance, Icon: appIcon, SmallIcon: loadIcon(1, 49), Cursor: cursor, Name: name}
 	info.Size = uint32(unsafe.Sizeof(info))
 	if ok, _, _ := user.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&info))); ok == 0 {
 		return false
@@ -754,6 +800,11 @@ func openWindow() bool {
 			dpi = int(n)
 		}
 	}
+	loadTrayIcons()
+	message := str("TaskbarCreated")
+	id, _, _ := user.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(message)))
+	runtime.KeepAlive(message)
+	taskbarCreated = uint32(id)
 	fitScreen()
 	resize(style)
 	buildControls()

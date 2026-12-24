@@ -8,7 +8,7 @@ if [[ "${1:-run}" != "--build-only" ]]; then
 fi
 version="$(tr -d '[:space:]' < core/VERSION)"
 mkdir -p "$contents"/{MacOS,Helpers,Resources}
-cp LICENSE THIRD_PARTY_NOTICES.txt "$contents/Resources/"
+cp LICENSE THIRD_PARTY_NOTICES.txt Sources/AppIcon.icns "$contents/Resources/"
 go build -trimpath -o "$contents/Helpers/clipbridge-core" ./cmd/bridge
 export CLANG_MODULE_CACHE_PATH="$ROOT/.tooling/clang"
 swift build --product ClipBridge
@@ -17,6 +17,7 @@ cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>ClipBridge</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIdentifier</key><string>kr.clipbridge.desktop</string>
 <key>CFBundleName</key><string>ClipBridge</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
