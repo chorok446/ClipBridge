@@ -158,6 +158,8 @@ func startHub(path, bind string, onPair func(int)) (*hub, error) {
 }
 func (h *hub) serve() {
 	slots := make(chan struct{}, 32)
+	perIP := map[string]int{} // One address must not hold every slot.
+	var mu sync.Mutex
 	for {
 		c, err := h.listener.Accept()
 		if err != nil {
@@ -168,14 +170,33 @@ func (h *hub) serve() {
 			c.Close()
 			continue
 		}
+		from := ip.String()
+		mu.Lock()
+		busy := perIP[from] >= 16
+		mu.Unlock()
+		if busy {
+			c.Close()
+			continue
+		}
 		select {
 		case slots <- struct{}{}:
 		default:
 			c.Close()
 			continue
 		}
+		mu.Lock()
+		perIP[from]++
+		mu.Unlock()
 		go func() {
-			defer func() { c.Close(); <-slots }()
+			defer func() {
+				c.Close()
+				mu.Lock()
+				if perIP[from]--; perIP[from] == 0 {
+					delete(perIP, from)
+				}
+				mu.Unlock()
+				<-slots
+			}()
 			c.SetDeadline(time.Now().Add(5 * time.Second))
 			var req Request
 			if readPacket(c, &req) != nil {
@@ -400,7 +421,9 @@ func (h *hub) count() int {
 }
 func isHTTPURL(s string) bool {
 	s = strings.TrimSpace(s)
-	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+	// Quotes and backslashes never belong in a URL and could split the command line
+	// of the browser that opens it.
+	if s == "" || strings.ContainsAny(s, "\"<>\\`") || strings.IndexFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
 		return false
 	}
 	u, err := url.Parse(s)

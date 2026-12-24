@@ -13,6 +13,7 @@ Please do not open a public issue. Use **Security → Report a vulnerability** i
 - ClipBridge is for personal devices you trust, inside a private network or VPN. Do not expose TCP 48321 to the internet. The hub accepts connections only from private IPv4 and loopback addresses.
 - Connections use TLS 1.3 and pin the hub's certificate fingerprint instead of relying on a CA. A device is enrolled with a code that works once within two minutes, then authenticates with its own token.
 - **Enrolled devices trust each other.** Any of them can read the sharing history and the files held by the hub. Any of them can also save files to, or open http(s) links on, devices that receive automatically. Choosing a target device is a convenience, not access control.
+- Files received on Mac and Windows are labeled like browser downloads, so Gatekeeper and SmartScreen check programs before they run. Links are limited to http(s).
 - Credentials and the hub's temporary files are stored in the user's folder without additional encryption.
 - Desktop updates are checked using HTTPS and the SHA-256 list in the GitHub release. This cannot protect you if the repository owner's GitHub account is compromised. On Android, the system also requires the same signing key as the installed app.
 - No external security audit has been performed.
@@ -28,6 +29,7 @@ Please do not open a public issue. Use **Security → Report a vulnerability** i
 - 신뢰하는 개인 기기끼리 사설 네트워크나 VPN 안에서 쓰는 앱입니다. TCP 48321을 인터넷에 공개하지 마세요. 허브는 사설 IPv4와 루프백에서 온 연결만 받습니다.
 - TLS 1.3을 사용하고 CA 대신 허브 인증서 지문을 고정합니다. 기기는 2분 동안 한 번만 쓸 수 있는 코드로 등록하고, 이후 기기별 토큰으로 인증합니다.
 - **등록한 기기끼리는 서로 신뢰합니다.** 어느 기기든 공유 기록과 보관 중인 파일을 볼 수 있고, 자동 받기를 켠 기기에 파일을 저장하거나 http(s) 링크를 열 수 있습니다. 전송 대상 지정은 편의 기능이며 접근 제어가 아닙니다.
+- Mac과 Windows에서 받은 파일에는 웹에서 내려받은 파일이라는 표시를 붙여, 프로그램이라면 실행 전에 Gatekeeper와 SmartScreen이 검사하게 합니다. 링크는 http(s)만 엽니다.
 - 인증 정보와 허브의 임시 파일은 사용자 폴더에 저장하며 별도로 암호화하지 않습니다.
 - 데스크톱 업데이트는 GitHub 릴리스의 HTTPS 연결과 SHA-256 목록으로 확인합니다. 저장소 소유자의 GitHub 계정이 침해되면 이 검사로는 막을 수 없습니다. Android 업데이트는 운영체제가 기존 앱과 같은 서명인지도 검사합니다.
 - 외부 전문가의 보안 점검을 받은 적이 없습니다.

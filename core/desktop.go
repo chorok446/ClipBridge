@@ -172,6 +172,7 @@ func (d *Desktop) receiveFile(h *hub, cred Credentials, id string) {
 		d.failure(err)
 		return
 	}
+	markReceived(saved)
 	d.event(Event{Kind: "fileSaved", Value: saved})
 	d.status(T("파일 저장 완료 · ") + filepath.Base(saved))
 }

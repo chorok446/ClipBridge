@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,8 @@ func TestSanitizeAndSaveUniqueFile(t *testing.T) {
 		`C:\temp\report.pdf`: "report.pdf",
 		"CON.txt":            "file_CON.txt",
 		"con.tar.gz":         "file_con.tar.gz",
+		"photo\u202egpj.exe": "photogpj.exe",
+		"a.":                 "a",
 		"bad:name?.zip":      "bad_name_.zip",
 		"   ...   ":          "shared-file.bin",
 		"한글 문서 2026.hwpx":    "한글 문서 2026.hwpx",
@@ -228,5 +232,35 @@ func TestBurstOfFilesReachesSlowReceiver(t *testing.T) {
 			t.Fatalf("file %d: %v", i, err)
 		}
 		after = out.ID
+	}
+}
+
+func FuzzSanitizeFileName(f *testing.F) {
+	for _, s := range []string{"../x", "CON.txt", "a\u202egpj.exe", ". ", "a/b\\c:d", "0. 0" + strings.Repeat("0", 30), "0" + strings.Repeat(".", 120) + "x"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		name := SanitizeFileName(raw)
+		if name == "" || strings.ContainsAny(name, "/\\:\x00") || filepath.Base(name) != name || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+			t.Fatalf("%q -> %q", raw, name)
+		}
+	})
+}
+
+func TestReceivedFilesAreMarked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tool.command")
+	if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	markReceived(path)
+	switch runtime.GOOS {
+	case "darwin":
+		if out, err := exec.Command("/usr/bin/xattr", "-p", "com.apple.quarantine", path).Output(); err != nil || !strings.Contains(string(out), "ClipBridge") {
+			t.Fatalf("not quarantined: %q %v", out, err)
+		}
+	case "windows":
+		if b, err := os.ReadFile(path + ":Zone.Identifier"); err != nil || !strings.Contains(string(b), "ZoneId=3") {
+			t.Fatalf("no mark of the web: %q %v", b, err)
+		}
 	}
 }
