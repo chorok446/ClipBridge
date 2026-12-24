@@ -33,7 +33,6 @@ jobs:
           go vet ./core ./cmd/bridge
           go test -race ./core ./cmd/windows
           ./script/android-check.sh
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
           ./script/android.sh
   windows:
     name: Windows clipboard
@@ -106,7 +105,7 @@ jobs:
           draft=$(gh api "repos/$GH_REPO/releases" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" '.[] | select(.draft and .tag_name==$tag and .target_commitish==$sha)')
           asset=$(jq -er '.assets[] | select(.name=="ClipBridge.apk").id' <<<"$draft")
           gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$asset" > ClipBridge.apk
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$signer" verify --print-certs ClipBridge.apk | grep -Fi 'certificate SHA-256 digest: 8d220f4293192f47bd421cc0b7d2b1648392d58d42b21799f2dacc698637c0d2'
           sha256sum ClipBridge.apk ClipBridge.exe ClipBridge-macOS.zip > SHA256SUMS.txt
           gh release upload "$tag" ClipBridge.exe ClipBridge-macOS.zip SHA256SUMS.txt --clobber
