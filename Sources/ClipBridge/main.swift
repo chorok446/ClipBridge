@@ -84,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add("로그인 시 자동 실행", #selector(toggleLogin), checked: model.launchAtLogin)
         add("메뉴 막대에서 조용히 시작", #selector(toggleHidden), checked: model.startHidden)
         m.addItem(.separator())
+        add(model.updateTitle, #selector(update))
         add("종료", #selector(quit))
         item.menu = m
     }
@@ -106,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func clearHistory() { model.command("clearHistory") }
     @objc func toggleLogin() { model.setLaunchAtLogin(!model.launchAtLogin) }
     @objc func toggleHidden() { model.setStartHidden(!model.startHidden) }
+    @objc func update() { model.update() }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) { model.stop() }
 }

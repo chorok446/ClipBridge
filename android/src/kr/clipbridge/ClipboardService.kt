@@ -54,6 +54,13 @@ class ClipboardService : AccessibilityService() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val updates = Handler(Looper.getMainLooper()) // Survives cancelSession.
+    private val checkUpdate = object : Runnable {
+        override fun run() {
+            Update.check(this@ClipboardService) { _, found -> if (found != null && active != null) updateNotice(found.version) }
+            updates.postDelayed(this, 12 * 3_600_000L)
+        }
+    }
     private val sendQueue = Executors.newSingleThreadExecutor()
     private val watchQueue = Executors.newSingleThreadExecutor()
     @Volatile
@@ -71,6 +78,26 @@ class ClipboardService : AccessibilityService() {
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         configure()
+        updates.removeCallbacks(checkUpdate)
+        updates.postDelayed(checkUpdate, 30_000)
+    }
+
+    private fun updateNotice(version: String) {
+        val open = PendingIntent.getActivity(
+            this,
+            1,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("ClipBridge $version 업데이트")
+            .setContentText("앱을 열어 ‘새 버전 설치’를 누르세요.")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(UPDATE_NOTICE, n)
     }
 
     private fun cancelSession() {
@@ -279,6 +306,7 @@ class ClipboardService : AccessibilityService() {
     override fun onDestroy() {
         if (active === this) active = null
         cancelSession()
+        updates.removeCallbacksAndMessages(null)
         sendQueue.shutdownNow()
         watchQueue.shutdownNow()
         getSystemService(NotificationManager::class.java).cancel(NOTICE)
@@ -289,6 +317,7 @@ class ClipboardService : AccessibilityService() {
         const val PREF = "clipboard_mode"
         private const val CHANNEL = "clipboard_sync"
         private const val NOTICE = 2001
+        private const val UPDATE_NOTICE = 2002
         @Volatile
         private var active: ClipboardService? = null
 

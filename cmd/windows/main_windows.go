@@ -7,6 +7,7 @@ package main
 import (
 	"clipbridge/core"
 	"os"
+	"os/exec"
 	"runtime"
 	"syscall"
 	"time"
@@ -63,7 +64,8 @@ var (
 	histLabel, histRefreshBtn, histClearBtn       uintptr
 	historyBox, histCopyBtn                       uintptr
 	targetLabel, targetCombo, openLinkBtn         uintptr
-	fileBtn, folderBtn                            uintptr
+	fileBtn, folderBtn, updateBtn                 uintptr
+	updateVersion                                 string
 	historyItems                                  []core.HistoryItem
 	deviceItems                                   []core.DeviceInfo
 
@@ -90,10 +92,12 @@ const (
 	tabStop         = 0x10000
 
 	nimAdd     = 0
+	nimModify  = 1
 	nimDelete  = 2
 	nifMessage = 1
 	nifIcon    = 2
 	nifTip     = 4
+	nifInfo    = 16
 
 	cmdOpen      = 101
 	cmdQuit      = 102
@@ -105,6 +109,7 @@ const (
 	idTargetBox  = 15
 	idSendFile   = 16
 	idOpenFolder = 17
+	idUpdate     = 18
 
 	lbAddString    = 0x0180
 	lbResetContent = 0x0184
@@ -259,6 +264,44 @@ func removeTray() {
 	trayReady = false
 }
 
+func offerUpdate(version string) {
+	if updateVersion == version {
+		return
+	}
+	updateVersion = version
+	label(updateBtn, "새 버전 "+version+" 설치")
+	label(status, "새 버전 "+version+"을 설치할 수 있습니다.")
+	if !trayReady {
+		return
+	}
+	var nid notifyIconData
+	nid.Size = uint32(unsafe.Sizeof(nid))
+	nid.Wnd, nid.ID, nid.Flags = window, 1, nifInfo
+	copy(nid.InfoTitle[:63], syscall.StringToUTF16("ClipBridge "+version))
+	copy(nid.Info[:255], syscall.StringToUTF16("창을 열어 새 버전을 설치하세요."))
+	notifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+}
+func requestUpdate() {
+	op := "checkUpdate"
+	if updateVersion != "" {
+		op = "installUpdate"
+	}
+	client.Do(core.Command{Op: op})
+}
+func relaunch(exe string) {
+	var args []string
+	if shown, _, _ := user.NewProc("IsWindowVisible").Call(window); shown == 0 {
+		args = append(args, "--tray")
+	}
+	if exec.Command(exe, args...).Start() != nil {
+		label(status, "업데이트를 설치했습니다. 앱을 다시 실행하세요.")
+		return
+	}
+	exiting = true
+	removeTray()
+	destroyWin.Call(window)
+}
+
 func restoreWindow() {
 	show.Call(window, 9) // SW_RESTORE
 	show.Call(window, 5) // SW_SHOW
@@ -287,6 +330,11 @@ func showTrayMenu() {
 		addItem(idOpenFolder, "받은 파일 폴더 열기")
 	}
 	appendMenu.Call(menu, 0x0800, 0, 0)
+	if updateVersion != "" {
+		addItem(idUpdate, "새 버전 "+updateVersion+" 설치")
+	} else {
+		addItem(idUpdate, "업데이트 확인")
+	}
 	addItem(cmdQuit, "종료")
 	foreground.Call(window)
 	trackMenu.Call(menu, 0x0002, uintptr(pt.X), uintptr(pt.Y), 0, window, 0)
@@ -345,7 +393,8 @@ func controls() {
 	histCopyBtn = control("BUTTON", "선택 기록 받기", tabStop, 26, 378, 148, 34, idHistCopy)
 	forget = control("BUTTON", "연결 삭제", tabStop, 186, 378, 125, 34, 5)
 	quitBtn = control("BUTTON", "완전 종료", tabStop, 326, 378, 130, 34, cmdQuit)
-	autoStart = control("BUTTON", "로그인 시 자동 실행 (시스템 트레이)", tabStop|3, 26, 422, 360, 26, 7)
+	autoStart = control("BUTTON", "로그인 시 자동 실행", tabStop|3, 26, 422, 220, 26, 7)
+	updateBtn = control("BUTTON", "업데이트 확인", tabStop, 256, 418, 200, 32, idUpdate)
 	send.Call(autoStart, 0xf1, checkState(isAutoStartEnabled()), 0)
 	status = control("STATIC", "Mac에서 기기 추가를 누르고 내부 IP와 코드를 입력하세요.", 0, 26, 456, 430, 48, 0)
 	control("STATIC", "창에 파일을 끌어 놓아도 전송됩니다. 창을 닫아도 시스템 트레이에서 계속 실행되며 공유 설정은 유지됩니다.", 0, 26, 510, 430, 54, 0)
@@ -714,6 +763,10 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		case "history":
 			updateHistoryList(e.History)
 			updateDevices(e.Devices)
+		case "update":
+			offerUpdate(e.Value)
+		case "updateInstalled":
+			relaunch(e.Value)
 		case "openLink":
 			openIncomingLink(e.Value)
 		case "status":
@@ -800,6 +853,8 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			copySelectedHistory()
 		case idOpenLink:
 			sendRemoteOpenLink()
+		case idUpdate:
+			requestUpdate()
 		case idSendFile:
 			chooseFile()
 		case idOpenFolder:
@@ -828,6 +883,7 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 }
 func main() {
 	runtime.LockOSThread()
+	go core.CleanUpdate()
 	instance, _, _ = kernel.NewProc("GetModuleHandleW").Call(0)
 	cursor, _, _ := user.NewProc("LoadCursorW").Call(0, 32512)
 	appIcon, _, _ = user.NewProc("LoadIconW").Call(0, 32512)

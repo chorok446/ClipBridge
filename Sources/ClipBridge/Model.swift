@@ -61,6 +61,10 @@ final class Model: ObservableObject {
     @Published var lastSavedFile = ""
     // Not @State: its macro plugin ships only with Xcode, and this app builds with Command Line Tools.
     @Published var dropTargeted = false
+    @Published var updateVersion = ""
+    @Published var updating = false
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    var updateTitle: String { updateVersion.isEmpty ? "업데이트 확인" : "새 버전 \(updateVersion) 설치" }
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published var startHidden = UserDefaults.standard.bool(forKey: "startHidden")
     var addresses: [String] { host.components(separatedBy: ", ").filter { !$0.isEmpty } }
@@ -180,6 +184,22 @@ final class Model: ObservableObject {
         writer.async { try? dest.write(contentsOf: bytes) }
     }
 
+    func update() {
+        updating = !updateVersion.isEmpty
+        command(updateVersion.isEmpty ? "checkUpdate" : "installUpdate")
+    }
+
+    // Wait for this process to exit so that the new hub can bind the same port.
+    private func relaunch(_ app: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open -n \"$2\"",
+                          "relaunch", String(ProcessInfo.processInfo.processIdentifier), app]
+        do { try task.run() }
+        catch { status = "업데이트를 설치했습니다. 앱을 다시 실행하세요."; return }
+        NSApp.terminate(nil)
+    }
+
     func toggle(_ value: Int) {
         lastChange = NSPasteboard.general.changeCount
         sharing = value
@@ -255,7 +275,14 @@ final class Model: ObservableObject {
 
     func handle(_ e: Event) {
         switch e.kind {
-        case "status": status = e.value
+        case "status":
+            status = e.value
+            if e.value.hasPrefix("업데이트 실패") || e.value.hasPrefix("업데이트 서버") || e.value.hasPrefix("최신 버전") { updating = false }
+        case "update":
+            updateVersion = e.value
+            if !updating { status = "새 버전 \(e.value)을 설치할 수 있습니다." }
+            onModeChange?()
+        case "updateInstalled": relaunch(e.value)
         case "mode":
             mode = e.value; host = e.host; count = e.count; code = ""
             if !addresses.contains(selectedIP) { selectedIP = addresses.first ?? "" }

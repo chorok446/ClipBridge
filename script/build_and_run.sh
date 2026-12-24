@@ -6,20 +6,22 @@ contents="$app/Contents"
 if [[ "${1:-run}" != "--build-only" ]]; then
   pkill -f "^$app/Contents/MacOS/ClipBridge([[:space:]]|$)" >/dev/null 2>&1 || true
 fi
-mkdir -p "$contents"/{MacOS,Helpers}
+version="$(tr -d '[:space:]' < core/VERSION)"
+mkdir -p "$contents"/{MacOS,Helpers,Resources}
+cp LICENSE THIRD_PARTY_NOTICES.txt "$contents/Resources/"
 go build -trimpath -o "$contents/Helpers/clipbridge-core" ./cmd/bridge
 export CLANG_MODULE_CACHE_PATH="$ROOT/.tooling/clang"
 swift build --product ClipBridge
 cp "$(swift build --show-bin-path)/ClipBridge" "$contents/MacOS/"
-cat > "$contents/Info.plist" <<'PLIST'
+cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>ClipBridge</string>
 <key>CFBundleIdentifier</key><string>kr.clipbridge.desktop</string>
 <key>CFBundleName</key><string>ClipBridge</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.4</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>

@@ -1,7 +1,9 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.clipbridge" android:versionName="0.4" android:versionCode="4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="kr.clipbridge">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <application android:label="ClipBridge" android:icon="@drawable/icon" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/App">
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -26,6 +28,7 @@
             android:taskAffinity="kr.clipbridge.copy" android:noHistory="true"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
         <receiver android:name=".StopReceiver" android:exported="false"/>
+        <receiver android:name=".UpdateReceiver" android:exported="false"/>
         <provider android:name=".ClipProvider" android:authorities="kr.clipbridge.provider" android:exported="false" android:grantUriPermissions="true"/>
         <service android:name=".ClipboardService" android:label="ClipBridge" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

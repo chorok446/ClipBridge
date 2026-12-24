@@ -71,6 +71,7 @@ type Desktop struct {
 	emit       func(Event)
 	writes     sync.Mutex
 	sending    sync.Mutex
+	updating   sync.Mutex
 }
 
 func (d *Desktop) resolveDownloads() (string, error) {
@@ -325,6 +326,10 @@ func (d *Desktop) handle(c Command) {
 		}
 		d.status("원격 기기 브라우저로 링크를 보냈습니다")
 		d.emitHistory(d.hub, d.config.Cred)
+	case "checkUpdate":
+		go d.checkUpdate(false)
+	case "installUpdate":
+		go d.installUpdate()
 	case "history":
 		if d.config.Mode == "" {
 			return
@@ -429,6 +434,7 @@ func NewDesktop(emit func(Event)) *Desktop {
 			d.handle(c)
 		}
 	}()
+	go d.watchUpdates()
 	return d
 }
 
