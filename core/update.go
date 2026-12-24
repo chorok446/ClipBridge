@@ -3,8 +3,10 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -31,15 +33,36 @@ const (
 	maxUpdate      = 200 << 20
 )
 
+// UpdateKey is the public half of the key on the maintainer's Mac (see script/sign).
+// GitHub never holds the private half, so access to the account is not enough to
+// ship an update. Changing it locks out apps that carry the old key.
+const UpdateKey = "KdClUfbOAV2n8GAZpJXtUj80jNbBhadZ88ZukiYZY7w="
+
+// UpdateMessage binds the checksums to one version: an old signed list cannot be
+// offered again as a newer release.
+func UpdateMessage(tag string, sums []byte) []byte {
+	return append([]byte("ClipBridge update "+tag+"\n"), sums...)
+}
+
+func VerifyUpdate(key, tag string, sums, signature []byte) bool {
+	public, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(public) != ed25519.PublicKeySize {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(signature)))
+	return err == nil && ed25519.Verify(public, UpdateMessage(tag, sums), raw)
+}
+
 var errNoRelease = errors.New("공개된 릴리스가 없습니다")
 
 type updater struct {
 	base   string
+	key    string
 	client *http.Client
 }
 
 func newUpdater() updater {
-	return updater{releases, &http.Client{Timeout: 10 * time.Minute}}
+	return updater{releases, UpdateKey, &http.Client{Timeout: 10 * time.Minute}}
 }
 
 func parseVersion(s string) (v [3]int, ok bool) {
@@ -120,13 +143,19 @@ func (u updater) latest() (string, error) {
 	return tag, nil
 }
 
-// download stores a release asset in dir after checking it against SHA256SUMS.txt.
-// ponytail: this trusts the GitHub account; sign the checksum list if others publish releases.
+// download stores a release asset in dir after checking the signed checksum list.
 func (u updater) download(tag, name, dir string) (string, error) {
 	page := u.base + "/download/" + tag + "/"
 	sums, err := u.read(page + "SHA256SUMS.txt")
 	if err != nil {
 		return "", err
+	}
+	signature, err := u.read(page + "SHA256SUMS.txt.sig")
+	if err != nil {
+		return "", err
+	}
+	if !VerifyUpdate(u.key, tag, sums, signature) {
+		return "", errors.New("업데이트 서명이 올바르지 않아 설치하지 않았습니다")
 	}
 	want := ""
 	for _, line := range strings.Split(string(sums), "\n") {
