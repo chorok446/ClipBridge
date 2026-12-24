@@ -6,11 +6,11 @@ package main
 
 import (
 	"clipbridge/core"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -54,20 +54,11 @@ var (
 	finishDrop  = shell.NewProc("DragFinish")
 	openDialog  = syscall.NewLazyDLL("comdlg32.dll").NewProc("GetOpenFileNameW")
 
-	exclude                                       uintptr
-	origin                                        uintptr
-	previous                                      uintptr
-	instance, window, font, appIcon               uintptr
-	ip, code, pair, status, toggle                uintptr
-	sendBtn, getBtn, forget, title, hint, details uintptr
-	sendAuto, autoStart, quitBtn                  uintptr
-	histLabel, histRefreshBtn, histClearBtn       uintptr
-	historyBox, histCopyBtn                       uintptr
-	targetLabel, targetCombo, openLinkBtn         uintptr
-	fileBtn, folderBtn, updateBtn                 uintptr
-	updateVersion                                 string
-	historyItems                                  []core.HistoryItem
-	deviceItems                                   []core.DeviceInfo
+	exclude                   uintptr
+	origin                    uintptr
+	previous                  uintptr
+	instance, window, appIcon uintptr
+	updateVersion             string
 
 	msg                                             message
 	enabled, connected, sending, trayReady, exiting bool
@@ -88,7 +79,6 @@ const (
 	wmRButtonUp     = 0x0205
 	wmDropFiles     = 0x0233
 	cfText          = 13 // CF_UNICODETEXT
-	childVisible    = 0x50000000
 	tabStop         = 0x10000
 
 	nimAdd     = 0
@@ -99,31 +89,15 @@ const (
 	nifTip     = 4
 	nifInfo    = 16
 
-	cmdOpen      = 101
-	cmdQuit      = 102
-	idHistReload = 10
-	idHistClear  = 11
-	idHistoryBox = 12
-	idHistCopy   = 13
-	idOpenLink   = 14
-	idTargetBox  = 15
-	idSendFile   = 16
-	idOpenFolder = 17
-	idUpdate     = 18
-
-	lbAddString    = 0x0180
-	lbResetContent = 0x0184
-	lbGetCurSel    = 0x0188
-	lbnDblClk      = 2
-
-	cbAddString    = 0x0143
-	cbGetCurSel    = 0x0147
-	cbResetContent = 0x014B
-	cbSetCurSel    = 0x014E
+	cmdOpen       = 101
+	cmdQuit       = 102
+	cmdReceive    = 103
+	cmdRemoteLink = 104
 
 	hkcu      = uintptr(0x80000001)
 	runSubkey = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runName   = "ClipBridge"
+	appSubkey = `Software\ClipBridge`
 )
 
 type class struct {
@@ -238,6 +212,36 @@ func setAutoStart(enable bool) bool {
 	return s == 0
 }
 
+func readDword(subkey, name string, missing uint32) uint32 {
+	var key uintptr
+	sub, value := str(subkey), str(name)
+	defer runtime.KeepAlive(sub)
+	defer runtime.KeepAlive(value)
+	if r, _, _ := regOpen.Call(hkcu, uintptr(unsafe.Pointer(sub)), 0, 0x20019, uintptr(unsafe.Pointer(&key))); r != 0 {
+		return missing
+	}
+	defer regClose.Call(key)
+	var kind, data uint32
+	size := uint32(4)
+	if q, _, _ := regQuery.Call(key, uintptr(unsafe.Pointer(value)), 0, uintptr(unsafe.Pointer(&kind)), uintptr(unsafe.Pointer(&data)), uintptr(unsafe.Pointer(&size))); q != 0 || kind != 4 {
+		return missing
+	}
+	return data
+}
+
+func writeDword(subkey, name string, data uint32) bool {
+	var key uintptr
+	sub, value := str(subkey), str(name)
+	defer runtime.KeepAlive(sub)
+	defer runtime.KeepAlive(value)
+	if r, _, _ := regCreate.Call(hkcu, uintptr(unsafe.Pointer(sub)), 0, 0, 0, 0x20006, 0, uintptr(unsafe.Pointer(&key)), 0); r != 0 {
+		return false
+	}
+	defer regClose.Call(key)
+	w, _, _ := regSet.Call(key, uintptr(unsafe.Pointer(value)), 0, 4, uintptr(unsafe.Pointer(&data)), 4)
+	return w == 0
+}
+
 func setupTray() {
 	var nid notifyIconData
 	nid.Size = uint32(unsafe.Sizeof(nid))
@@ -269,8 +273,8 @@ func offerUpdate(version string) {
 		return
 	}
 	updateVersion = version
-	label(updateBtn, "새 버전 "+version+" 설치")
-	label(status, "새 버전 "+version+"을 설치할 수 있습니다.")
+	setStatus(fmt.Sprintf(core.T("새 버전 %s 설치 가능"), version))
+	refresh()
 	if !trayReady {
 		return
 	}
@@ -278,7 +282,7 @@ func offerUpdate(version string) {
 	nid.Size = uint32(unsafe.Sizeof(nid))
 	nid.Wnd, nid.ID, nid.Flags = window, 1, nifInfo
 	copy(nid.InfoTitle[:63], syscall.StringToUTF16("ClipBridge "+version))
-	copy(nid.Info[:255], syscall.StringToUTF16("창을 열어 새 버전을 설치하세요."))
+	copy(nid.Info[:255], syscall.StringToUTF16(core.T("설정에서 새 버전을 설치하세요.")))
 	notifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
 }
 func requestUpdate() {
@@ -294,7 +298,7 @@ func relaunch(exe string) {
 		args = append(args, "--tray")
 	}
 	if exec.Command(exe, args...).Start() != nil {
-		label(status, "업데이트를 설치했습니다. 앱을 다시 실행하세요.")
+		setStatus(core.T("업데이트를 설치했습니다. 앱을 다시 실행하세요."))
 		return
 	}
 	exiting = true
@@ -321,31 +325,27 @@ func showTrayMenu() {
 		appendMenu.Call(menu, 0, id, uintptr(unsafe.Pointer(t)))
 		runtime.KeepAlive(t)
 	}
-	addItem(cmdOpen, "ClipBridge 열기")
+	addItem(cmdOpen, core.T("ClipBridge 열기"))
 	if connected {
 		appendMenu.Call(menu, 0x0800, 0, 0) // MF_SEPARATOR
-		addItem(3, "현재 복사본 보내기")
-		addItem(4, "최근 항목 받기")
-		addItem(idSendFile, "파일 보내기…")
-		addItem(idOpenFolder, "받은 파일 폴더 열기")
+		addItem(idSend, core.T("복사본 보내기"))
+		addItem(cmdReceive, core.T("최근 항목 받기"))
+		addItem(cmdRemoteLink, core.T("복사한 링크를 다른 기기에서 열기"))
+		addItem(idSendFile, core.T("파일 보내기"))
+		addItem(idOpenFolder, core.T("받은 파일 폴더 열기"))
 	}
 	appendMenu.Call(menu, 0x0800, 0, 0)
 	if updateVersion != "" {
-		addItem(idUpdate, "새 버전 "+updateVersion+" 설치")
+		addItem(idUpdate, fmt.Sprintf(core.T("새 버전 %s 설치"), updateVersion))
 	} else {
-		addItem(idUpdate, "업데이트 확인")
+		addItem(idUpdate, core.T("업데이트 확인"))
 	}
-	addItem(cmdQuit, "종료")
+	addItem(cmdQuit, core.T("앱 종료"))
 	foreground.Call(window)
 	trackMenu.Call(menu, 0x0002, uintptr(pt.X), uintptr(pt.Y), 0, window, 0)
 	post.Call(window, 0, 0, 0)
 }
 
-func label(w uintptr, s string) {
-	p := str(s)
-	setText.Call(w, uintptr(unsafe.Pointer(p)))
-	runtime.KeepAlive(p)
-}
 func field(w uintptr) string {
 	var buf [128]uint16
 	user.NewProc("GetWindowTextW").Call(w, uintptr(unsafe.Pointer(&buf[0])), 128)
@@ -357,75 +357,6 @@ func visible(w uintptr, b bool) {
 	} else {
 		show.Call(w, 0)
 	}
-}
-func control(kind, text string, style, x, y, w, h, id uintptr) uintptr {
-	k, t := str(kind), str(text)
-	ex := uintptr(0)
-	if kind == "EDIT" || kind == "LISTBOX" {
-		ex = 0x200
-	}
-	handle, _, _ := create.Call(ex, uintptr(unsafe.Pointer(k)), uintptr(unsafe.Pointer(t)), childVisible|style, x, y, w, h, window, id, instance, 0)
-	runtime.KeepAlive(k)
-	runtime.KeepAlive(t)
-	send.Call(handle, wmSetFont, font, 1)
-	return handle
-}
-func controls() {
-	title = control("STATIC", "Mac 허브에 연결", 0, 26, 16, 430, 28, 0)
-	hint = control("STATIC", "허브 IP", 0, 26, 62, 110, 25, 0)
-	ip = control("EDIT", "", tabStop|0x80, 140, 55, 316, 34, 0)
-	details = control("STATIC", "연결 코드", 0, 26, 110, 110, 25, 0)
-	code = control("EDIT", "", tabStop|0x80, 140, 103, 316, 34, 0)
-	pair = control("BUTTON", "기기 연결", tabStop, 26, 158, 430, 40, 1)
-	toggle = control("BUTTON", "자동 받기", tabStop|3, 26, 50, 195, 28, 2)
-	sendAuto = control("BUTTON", "자동 보내기", tabStop|3, 246, 50, 210, 28, 6)
-	sendBtn = control("BUTTON", "복사본 보내기", tabStop, 26, 88, 138, 36, 3)
-	getBtn = control("BUTTON", "최근 항목 받기", tabStop, 172, 88, 138, 36, 4)
-	openLinkBtn = control("BUTTON", "링크 열기", tabStop, 318, 88, 138, 36, idOpenLink)
-	targetLabel = control("STATIC", "전송 대상", 0, 26, 136, 80, 24, 0)
-	targetCombo = control("COMBOBOX", "", tabStop|0x00200000|0x0003, 112, 132, 344, 220, idTargetBox)
-	fileBtn = control("BUTTON", "파일 보내기…", tabStop, 26, 168, 211, 34, idSendFile)
-	folderBtn = control("BUTTON", "받은 파일 폴더", tabStop, 245, 168, 211, 34, idOpenFolder)
-	histLabel = control("STATIC", "최근 공유 기록 (더블클릭 시 받기)", 0, 26, 216, 260, 24, 0)
-	histRefreshBtn = control("BUTTON", "새로고침", tabStop, 294, 212, 80, 28, idHistReload)
-	histClearBtn = control("BUTTON", "비우기", tabStop, 380, 212, 76, 28, idHistClear)
-	historyBox = control("LISTBOX", "", tabStop|0x00200000|0x0001, 26, 246, 430, 124, idHistoryBox)
-	histCopyBtn = control("BUTTON", "선택 기록 받기", tabStop, 26, 378, 148, 34, idHistCopy)
-	forget = control("BUTTON", "연결 삭제", tabStop, 186, 378, 125, 34, 5)
-	quitBtn = control("BUTTON", "완전 종료", tabStop, 326, 378, 130, 34, cmdQuit)
-	autoStart = control("BUTTON", "로그인 시 자동 실행", tabStop|3, 26, 422, 220, 26, 7)
-	updateBtn = control("BUTTON", "업데이트 확인", tabStop, 256, 418, 200, 32, idUpdate)
-	send.Call(autoStart, 0xf1, checkState(isAutoStartEnabled()), 0)
-	status = control("STATIC", "Mac에서 기기 추가를 누르고 내부 IP와 코드를 입력하세요.", 0, 26, 456, 430, 48, 0)
-	control("STATIC", "창에 파일을 끌어 놓아도 전송됩니다. 창을 닫아도 시스템 트레이에서 계속 실행되며 공유 설정은 유지됩니다.", 0, 26, 510, 430, 54, 0)
-	updateDevices(nil)
-	mode("", 0)
-}
-func selectedTarget() string {
-	sel, _, _ := send.Call(targetCombo, cbGetCurSel, 0, 0)
-	idx := int(int32(sel)) - 1
-	if idx < 0 || idx >= len(deviceItems) {
-		return ""
-	}
-	return deviceItems[idx].ID
-}
-func updateDevices(devs []core.DeviceInfo) {
-	prev := selectedTarget()
-	deviceItems = devs
-	send.Call(targetCombo, cbResetContent, 0, 0)
-	all := str("연결된 모든 기기")
-	send.Call(targetCombo, cbAddString, 0, uintptr(unsafe.Pointer(all)))
-	runtime.KeepAlive(all)
-	selIdx := 0
-	for i, d := range devs {
-		item := str(d.Name)
-		send.Call(targetCombo, cbAddString, 0, uintptr(unsafe.Pointer(item)))
-		runtime.KeepAlive(item)
-		if prev != "" && d.ID == prev {
-			selIdx = i + 1
-		}
-	}
-	send.Call(targetCombo, cbSetCurSel, uintptr(selIdx), 0)
 }
 func readPlainClipboardText() string {
 	if ok, _, _ := openBoard.Call(window); ok == 0 {
@@ -452,27 +383,20 @@ func readPlainClipboardText() string {
 func sendRemoteOpenLink() {
 	link := core.ExtractHTTPURL(readPlainClipboardText())
 	if link == "" {
-		sel, _, _ := send.Call(historyBox, lbGetCurSel, 0, 0)
-		idx := int(int32(sel))
-		if idx >= 0 && idx < len(historyItems) && historyItems[idx].URL != "" {
-			link = historyItems[idx].URL
-		}
-	}
-	if link == "" {
-		label(status, "먼저 http:// 또는 https:// 링크를 복사하거나 기록에서 선택하세요.")
+		setStatus(core.T("먼저 http:// 또는 https:// 링크를 복사하세요."))
 		return
 	}
-	client.Do(core.Command{Op: "openLink", Text: link, Target: selectedTarget()})
+	client.Do(core.Command{Op: "openLink", Text: link, Target: targetID})
 }
 func sendFile(path string) {
-	client.Do(core.Command{Op: "putFile", Path: path, Target: selectedTarget()})
+	client.Do(core.Command{Op: "putFile", Path: path, Target: targetID})
 }
 func chooseFile() {
 	if !connected {
 		return
 	}
 	buf := make([]uint16, 32768)
-	dialog := openFileName{Owner: window, File: &buf[0], MaxFile: uint32(len(buf)), Title: str("보낼 파일 선택 (최대 100 MiB)")}
+	dialog := openFileName{Owner: window, File: &buf[0], MaxFile: uint32(len(buf)), Title: str(core.T("보낼 파일 선택 (최대 100 MiB)"))}
 	dialog.Size = uint32(unsafe.Sizeof(dialog))
 	dialog.Flags = 0x00081808 // EXPLORER | FILEMUSTEXIST | PATHMUSTEXIST | NOCHANGEDIR
 	if ok, _, _ := openDialog.Call(uintptr(unsafe.Pointer(&dialog))); ok != 0 {
@@ -483,7 +407,7 @@ func chooseFile() {
 func dropFiles(drop uintptr) {
 	defer finishDrop.Call(drop)
 	if !connected {
-		label(status, "먼저 Mac 허브에 연결하세요.")
+		setStatus(core.T("먼저 Mac 허브에 연결하세요."))
 		return
 	}
 	count, _, _ := queryDrop.Call(drop, 0xffffffff, 0, 0)
@@ -500,7 +424,7 @@ func dropFiles(drop uintptr) {
 func openDownloads() {
 	dir, err := core.DownloadsDir()
 	if err != nil {
-		label(status, "다운로드 폴더를 열 수 없습니다.")
+		setStatus(core.T("다운로드 폴더를 열 수 없습니다."))
 		return
 	}
 	verb, target := str("open"), str(dir)
@@ -522,62 +446,47 @@ func openIncomingLink(raw string) {
 	runtime.KeepAlive(verb)
 	runtime.KeepAlive(target)
 	if r > 32 {
-		label(status, "원격 기기에서 보낸 링크를 브라우저에서 열었습니다.")
+		setStatus(core.T("원격 기기에서 보낸 링크를 브라우저에서 열었습니다."))
 	}
-}
-func updateHistoryList(items []core.HistoryItem) {
-	historyItems = items
-	send.Call(historyBox, lbResetContent, 0, 0)
-	for _, it := range items {
-		prefix := "[글] "
-		if it.Kind == "link" {
-			prefix = "[링크] "
-		} else if it.Kind == "image" {
-			prefix = "[이미지] "
-		} else if it.Kind == "file" {
-			prefix = "[파일] "
-		}
-		stamp := time.Unix(it.At, 0).Local().Format("15:04")
-		line := str(stamp + "  " + prefix + it.Preview)
-		send.Call(historyBox, lbAddString, 0, uintptr(unsafe.Pointer(line)))
-		runtime.KeepAlive(line)
-	}
-}
-func copySelectedHistory() {
-	sel, _, _ := send.Call(historyBox, lbGetCurSel, 0, 0)
-	idx := int(int32(sel))
-	if idx < 0 || idx >= len(historyItems) {
-		label(status, "받을 기록 항목을 먼저 선택하세요.")
-		return
-	}
-	op := "get"
-	if historyItems[idx].Kind == "file" {
-		op = "getFile"
-	}
-	client.Do(core.Command{Op: op, ItemID: historyItems[idx].ID})
 }
 func mode(host string, sharing int) {
 	connected = host != ""
+	hostIP = host
 	previous, _, _ = seq.Call()
-	enabled = connected && sharing >= 1
-	sending = connected && sharing == 2
-	send.Call(toggle, 0xf1, checkState(enabled), 0)
-	send.Call(sendAuto, 0xf1, checkState(sending), 0)
-	for _, w := range []uintptr{ip, code, pair, hint, details} {
-		visible(w, !connected)
-	}
-	for _, w := range []uintptr{toggle, sendAuto, sendBtn, getBtn, openLinkBtn, targetLabel, targetCombo, fileBtn, folderBtn, forget, histLabel, histRefreshBtn, histClearBtn, historyBox, histCopyBtn} {
-		visible(w, connected)
-	}
+	enabled = connected && (sharing == 1 || sharing == 2)
+	sending = connected && sharing >= 2
 	if !connected {
-		updateHistoryList(nil)
-		updateDevices(nil)
+		historyItems, deviceItems, targetID, hubName = nil, nil, "", ""
+		setLabel(codeBox, "")
+	} else if statusText == "" {
+		statusText = core.T("허브 확인 중…")
 	}
-	label(code, "")
-	if connected {
-		label(title, "ClipBridge    /    "+host)
-	} else {
-		label(title, "Mac 허브에 연결")
+	refresh()
+}
+
+func sharingMode() int {
+	switch {
+	case enabled && sending:
+		return 2
+	case sending:
+		return 3
+	case enabled:
+		return 1
+	}
+	return 0
+}
+
+func updateDevices(devices []core.DeviceInfo) {
+	deviceItems = devices
+	known := targetID == ""
+	for _, d := range devices {
+		if d.ID == "hub" {
+			hubName = shortName(d.Name)
+		}
+		known = known || d.ID == targetID
+	}
+	if !known {
+		targetID = ""
 	}
 }
 
@@ -602,7 +511,7 @@ func readBytesHandle(data uintptr, maxBytes uintptr) []byte {
 func readClipboard(automatic bool) {
 	if ok, _, _ := openBoard.Call(window); ok == 0 {
 		if !automatic {
-			label(status, "클립보드 사용 중입니다. 다시 시도하세요.")
+			setStatus(core.T("클립보드 사용 중입니다. 다시 시도하세요."))
 		}
 		return
 	}
@@ -611,7 +520,7 @@ func readClipboard(automatic bool) {
 	for _, format := range []uintptr{origin, exclude, 15} {
 		if found, _, _ := available.Call(format); found != 0 {
 			if !automatic {
-				label(status, "보호되었거나 이미 받은 항목입니다.")
+				setStatus(core.T("보호되었거나 이미 받은 항목입니다."))
 			}
 			return
 		}
@@ -620,7 +529,7 @@ func readClipboard(automatic bool) {
 	if data != 0 {
 		n, _, _ := kernel.NewProc("GlobalSize").Call(data)
 		if n < 2 || n > 2*(core.MaxText+1)+64 {
-			label(status, "텍스트 최대 크기는 64 KiB입니다.")
+			setStatus(core.T("텍스트 최대 크기는 64 KiB입니다."))
 			return
 		}
 		p, _, _ := lock.Call(data)
@@ -660,7 +569,7 @@ func readClipboard(automatic bool) {
 		}
 	}
 	if !automatic {
-		label(status, "텍스트 또는 이미지를 먼저 복사하세요.")
+		setStatus(core.T("텍스트 또는 이미지를 먼저 복사하세요."))
 	}
 }
 func allocate[T byte | uint16](words []T) uintptr {
@@ -700,7 +609,7 @@ func apply(e core.Event, automatic bool) {
 		var err error
 		pixels, png, err = dib(e.Image)
 		if err != nil {
-			label(status, "이미지를 열 수 없습니다.")
+			setStatus(core.T("이미지를 열 수 없습니다."))
 			return
 		}
 		format = 8 // CF_DIB
@@ -712,7 +621,7 @@ func apply(e core.Event, automatic bool) {
 		}
 	}
 	if ok, _, _ := openBoard.Call(window); ok == 0 {
-		label(status, "클립보드 사용 중 · 최근 항목 받기를 눌러 주세요.")
+		setStatus(core.T("클립보드 사용 중 · 최근 항목 받기를 눌러 주세요."))
 		return
 	}
 	defer closeBoard.Call()
@@ -742,9 +651,13 @@ func apply(e core.Event, automatic bool) {
 		}
 	}
 	if give(format, h) {
-		label(status, "받기 완료 · Ctrl+V로 붙여넣으세요.")
+		done := core.T("받기 완료 · Ctrl+V로 붙여넣으세요.")
+		if e.From != "" {
+			done = shortName(e.From) + " · " + done
+		}
+		setStatus(done)
 	} else {
-		label(status, "클립보드 쓰기 실패")
+		setStatus(core.T("클립보드 쓰기 실패"))
 	}
 	previous, _, _ = seq.Call()
 }
@@ -761,8 +674,14 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		case "mode":
 			mode(e.Host, e.Sharing)
 		case "history":
-			updateHistoryList(e.History)
 			updateDevices(e.Devices)
+			updateHistory(e.History)
+		case "link":
+			online = e.Value == "connected"
+			if online {
+				statusText = ""
+			}
+			refresh()
 		case "update":
 			offerUpdate(e.Value)
 		case "updateInstalled":
@@ -770,7 +689,7 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		case "openLink":
 			openIncomingLink(e.Value)
 		case "status":
-			label(status, e.Value)
+			setStatus(e.Value)
 		case "clip", "autoClip":
 			apply(e, e.Kind == "autoClip")
 		}
@@ -781,10 +700,35 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		case wmRButtonUp:
 			showTrayMenu()
 		}
+	case 0x000f: // WM_PAINT
+		var ps [72]byte
+		dc, _, _ := user.NewProc("BeginPaint").Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		paintWindow(dc)
+		user.NewProc("EndPaint").Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+	case 0x0014: // WM_ERASEBKGND
+		return 1
+	case 0x002b: // WM_DRAWITEM
+		drawControl((*drawItem)(pointer(l)))
+		return 1
+	case 0x0133, 0x0134: // WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX
+		if msg == 0x0134 {
+			return bgBrush
+		}
+		gdi.NewProc("SetTextColor").Call(w, colorref(theme.ink))
+		gdi.NewProc("SetBkColor").Call(w, colorref(theme.soft))
+		return boxBrush
+	case 0x001a: // WM_SETTINGCHANGE
+		applyTheme()
+		refresh()
+	case 0x02e0: // WM_DPICHANGED
+		dpi = int(w & 0xffff)
+		area := *(*rect)(pointer(l))
+		user.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(area.L), uintptr(area.T), uintptr(area.R-area.L), uintptr(area.B-area.T), 0x0014)
+		layout()
 	case wmDropFiles:
 		dropFiles(w)
 	case wmClose:
-		if !exiting && trayReady {
+		if !exiting && trayReady && keepOpen {
 			visible(window, false)
 			return 0
 		}
@@ -793,66 +737,61 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	case wmCommand:
 		notifyCode := w >> 16
 		cmdID := w & 0xffff
-		if cmdID == idHistoryBox && notifyCode == lbnDblClk {
-			copySelectedHistory()
-			return 0
-		}
-		if notifyCode != 0 {
+		if notifyCode != 0 && notifyCode != 5 { // BN_CLICKED, BN_DOUBLECLICKED
 			return 0
 		}
 		switch cmdID {
-		case 1:
-			client.Do(core.Command{Op: "pair", Host: field(ip), Code: field(code)})
-		case 2, 6:
-			check, _, _ := send.Call(toggle, 0xf0, 0, 0)
-			enabled = connected && check == 1
-			if w&0xffff == 6 {
-				outgoing, _, _ := send.Call(sendAuto, 0xf0, 0, 0)
-				sending = connected && outgoing == 1
-				if sending && !enabled {
-					enabled = true
-					send.Call(toggle, 0xf1, 1, 0)
-				}
-			} else if !enabled {
-				sending = false
-				send.Call(sendAuto, 0xf1, 0, 0)
+		case idPair: // Also Enter, from any control.
+			if focus, _, _ := user.NewProc("GetFocus").Call(); page == pageHome && focus == list {
+				sel, _, _ := send.Call(list, 0x0188, 0, 0)
+				activate(int(int32(sel)), false)
+			} else if page == pagePair {
+				client.Do(core.Command{Op: "pair", Host: field(ipBox), Code: field(codeBox)})
+			}
+		case idReceive, idAutoSend:
+			if cmdID == idReceive {
+				enabled = !enabled
+			} else {
+				sending = !sending
 			}
 			previous, _, _ = seq.Call()
-			sharing := 0
-			if sending {
-				sharing = 2
-			} else if enabled {
-				sharing = 1
-			}
-			client.Do(core.Command{Op: "auto", Auto: enabled, Sharing: sharing})
-		case 3:
+			refresh()
+			client.Do(core.Command{Op: "auto", Auto: enabled || sending, Sharing: sharingMode()})
+		case idSend:
 			readClipboard(false)
-		case 4:
+		case cmdReceive:
 			client.Do(core.Command{Op: "get"})
-		case 5:
-			enabled, sending = false, false
-			client.Do(core.Command{Op: "reset"})
-		case 7:
-			checked, _, _ := send.Call(autoStart, 0xf0, 0, 0)
-			want := checked == 1
-			if setAutoStart(want) {
-				if want {
-					label(status, "Windows 로그인 시 트레이에서 자동 실행됩니다.")
-				} else {
-					label(status, "로그인 시 자동 실행을 해제했습니다.")
-				}
-			} else {
-				send.Call(autoStart, 0xf1, checkState(!want), 0)
-				label(status, "자동 실행 레지스트리 설정을 변경하지 못했습니다.")
-			}
-		case idHistReload:
-			client.Do(core.Command{Op: "history"})
-		case idHistClear:
-			client.Do(core.Command{Op: "clearHistory"})
-		case idHistCopy:
-			copySelectedHistory()
-		case idOpenLink:
+		case cmdRemoteLink:
 			sendRemoteOpenLink()
+		case idForget:
+			if confirm(core.T("허브 연결을 삭제할까요? 다시 사용하려면 새 연결 코드가 필요합니다.")) {
+				enabled, sending = false, false
+				client.Do(core.Command{Op: "reset"})
+			}
+		case idAutoStart:
+			if setAutoStart(!autoStart) {
+				autoStart = !autoStart
+			} else {
+				setStatus(core.T("자동 실행 설정을 변경하지 못했습니다."))
+			}
+			refresh()
+		case idKeepOpen:
+			if writeDword(appSubkey, "QuitOnClose", uint32(checkState(keepOpen))) {
+				keepOpen = !keepOpen
+			}
+			refresh()
+		case idHistClear:
+			if confirm(core.T("최근 공유를 비울까요? 모든 기기의 공유 기록과 허브에 보관 중인 파일이 지워집니다.")) {
+				client.Do(core.Command{Op: "clearHistory"})
+			}
+		case idTargetBox:
+			chooseTarget()
+		case idSettings:
+			open(pageSettings)
+		case idBack, idCancel:
+			if page == pageSettings {
+				open(pageHome)
+			}
 		case idUpdate:
 			requestUpdate()
 		case idSendFile:
@@ -867,7 +806,7 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			destroyWin.Call(window)
 		}
 	case wmTimer:
-		if enabled && sending {
+		if sending {
 			if now, _, _ := seq.Call(); now != previous {
 				readClipboard(true)
 			}
@@ -881,27 +820,31 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 	}
 	return 0
 }
+
+// pointer converts a message parameter that Windows guarantees to be an address.
+func pointer(l uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&l)) }
+
+func confirm(question string) bool {
+	q, name := str(question), str("ClipBridge")
+	answer, _, _ := user.NewProc("MessageBoxW").Call(window, uintptr(unsafe.Pointer(q)), uintptr(unsafe.Pointer(name)), 0x0131) // OKCANCEL | QUESTION | DEFBUTTON2
+	runtime.KeepAlive(q)
+	runtime.KeepAlive(name)
+	return answer == 1
+}
+
 func main() {
 	runtime.LockOSThread()
 	go core.CleanUpdate()
 	instance, _, _ = kernel.NewProc("GetModuleHandleW").Call(0)
-	cursor, _, _ := user.NewProc("LoadCursorW").Call(0, 32512)
-	appIcon, _, _ = user.NewProc("LoadIconW").Call(0, 32512)
-	name := str("ClipBridge.Native.Window")
-	classInfo := class{Proc: syscall.NewCallback(handler), Instance: instance, Icon: appIcon, SmallIcon: appIcon, Cursor: cursor, Brush: 16, Name: name}
-	classInfo.Size = uint32(unsafe.Sizeof(classInfo))
-	if ok, _, _ := user.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&classInfo))); ok == 0 {
+	startGraphics()
+	autoStart = isAutoStartEnabled()
+	keepOpen = readDword(appSubkey, "QuitOnClose", 0) == 0
+	if !openWindow() {
 		return
 	}
-	window, _, _ = create.Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(str("ClipBridge"))), 0x00ca0000, 0x80000000, 0x80000000, 500, 627, 0, 0, instance, 0)
-	if window == 0 {
-		return
-	}
-	font, _, _ = gdi.NewProc("CreateFontW").Call(18, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(str("Malgun Gothic"))))
 	register := user.NewProc("RegisterClipboardFormatW")
 	origin, _, _ = register.Call(uintptr(unsafe.Pointer(str("ClipBridge.Origin"))))
 	exclude, _, _ = register.Call(uintptr(unsafe.Pointer(str("ExcludeClipboardContentFromMonitorProcessing"))))
-	controls()
 	acceptDrop.Call(window, 1)
 	setupTray()
 	client = core.NewDesktop(func(e core.Event) { events <- e; post.Call(window, notify, 0, 0) })
