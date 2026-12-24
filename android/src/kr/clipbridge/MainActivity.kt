@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private var autoState: TextView? = null
     private var configure: Button? = null
     private var stop: Button? = null
+    private var restricted: List<View> = emptyList()
     private var targetBtn: Button? = null
     private var updateBtn: Button? = null
     private var update: Update.Release? = null
@@ -82,6 +83,9 @@ class MainActivity : Activity() {
             else -> "공유 방식 변경"
         }
         stop?.visibility = if (mode == AutoPolicy.OFF) View.GONE else View.VISIBLE
+        // Android 13+ blocks accessibility for apps installed from an APK file.
+        val blocked = Build.VERSION.SDK_INT >= 33 && mode != AutoPolicy.OFF && !ready
+        restricted.forEach { it.visibility = if (blocked) View.VISIBLE else View.GONE }
     }
 
     private fun checkUpdate(quiet: Boolean) {
@@ -180,6 +184,19 @@ class MainActivity : Activity() {
         }
         add(images, 8)
         configure = button("자동 공유 설정", true, ::chooseMode)
+        restricted = listOf(
+            label(
+                "접근성 액세스가 거부되면, 거부 메시지를 닫고 앱 정보에서 오른쪽 위 ⋮ → ‘제한된 설정 허용’을 누른 뒤 접근성을 다시 켜세요.",
+                14, MUTED, 12
+            ),
+            button("앱 정보 열기", false) {
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                } catch (_: ActivityNotFoundException) {
+                    status.text = "설정 → 애플리케이션 → ClipBridge를 여세요."
+                }
+            }
+        )
         stop = button("자동 공유 중지", false) {
             ClipboardService.setMode(this, AutoPolicy.OFF)
             status.text = "자동 공유를 중지했습니다."

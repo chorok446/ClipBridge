@@ -47,6 +47,17 @@ The Mac app is not notarized by Apple and the Windows app has no publisher signa
 2. Allow notifications, then turn on **Accessibility → Installed apps → ClipBridge** in Android settings.
 3. To include images, check **복사한 사진과 스크린샷도 자동 전송** (Also send copied photos and screenshots).
 
+#### If accessibility access is denied
+
+Android 13 and later block accessibility by default for apps installed from an APK file.
+
+1. Try to turn on ClipBridge under **Accessibility → Installed apps** once, then close the message. The menu in step 3 appears only after this.
+2. Tap **앱 정보 열기** (Open app info) in ClipBridge, or go to **Settings → Apps → ClipBridge**.
+3. Tap **⋮ → Allow restricted settings** in the top right corner and confirm your identity.
+4. Turn on ClipBridge under Accessibility again.
+
+This applies only to ClipBridge. Allow it only for apps whose source you trust.
+
 Accessibility is a powerful permission. ClipBridge uses it to recognize copy buttons and "copied" messages. It does not request the full screen contents, record keystrokes or perform gestures. Because [Android restricts clipboard access](https://developer.android.com/about/versions/10/privacy/changes#clipboard-data), a small window appears briefly after you copy.
 
 Some apps do not signal a copy, and menus in languages other than Korean and English may be missed. In that case, use the share menu or the Quick Settings tiles **복사본 보내기** (Send clipboard) and **복사본 받기** (Receive clipboard).
