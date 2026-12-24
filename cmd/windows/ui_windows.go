@@ -118,7 +118,7 @@ func font(size, weight int) uintptr {
 		return f
 	}
 	name := str(face)
-	f, _, _ := gdi.NewProc("CreateFontW").Call(uintptr(-s(size)), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 6, 0, uintptr(unsafe.Pointer(name))) // 6: ClearType with natural widths
+	f, _, _ := gdi.NewProc("CreateFontW").Call(uintptr(-s(size)), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(name))) // 5: ClearType. Natural widths (6) smear bold Korean.
 	runtime.KeepAlive(name)
 	fonts[key] = f
 	return f
