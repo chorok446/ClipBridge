@@ -151,7 +151,7 @@ func (u updater) download(tag, name, dir string) (string, error) {
 		return "", err
 	}
 	signature, err := u.read(page + "SHA256SUMS.txt.sig")
-	if err != nil {
+	if err != nil && !errors.Is(err, errNoRelease) { // A missing file fails the check below.
 		return "", err
 	}
 	if !VerifyUpdate(u.key, tag, sums, signature) {
