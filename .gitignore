@@ -18,3 +18,5 @@ dist/
 *.avd/
 identity.json
 desktop.json
+.codex/
+*.swp
