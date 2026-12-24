@@ -707,6 +707,8 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		user.NewProc("EndPaint").Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 	case 0x0014: // WM_ERASEBKGND
 		return 1
+	case 0x0024: // WM_GETMINMAXINFO: the default limit is the screen size.
+		(*[10]int32)(pointer(l))[9] = 10000
 	case 0x002b: // WM_DRAWITEM
 		drawControl((*drawItem)(pointer(l)))
 		return 1
@@ -724,6 +726,8 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		dpi = int(w & 0xffff)
 		area := *(*rect)(pointer(l))
 		user.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(area.L), uintptr(area.T), uintptr(area.R-area.L), uintptr(area.B-area.T), 0x0014)
+		fitScreen()
+		resize(0x02ca0000)
 		layout()
 	case wmDropFiles:
 		dropFiles(w)

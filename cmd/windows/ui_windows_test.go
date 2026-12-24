@@ -62,13 +62,13 @@ func TestScreens(t *testing.T) {
 		}
 		shots++
 	}
-	setLook := func(english, night bool, scale int) {
-		core.English, dark, dpi = english, night, scale
+	setLook := func(english, night bool, scale, height int) {
+		core.English, dark, dpi, clientH = english, night, scale, height
 		setTheme()
 		resize(0x02ca0000)
 		layout()
 	}
-	setLook(false, false, 96)
+	setLook(false, false, 96, clientMax)
 	snap("pair-ko")
 	mode("192.168.0.10", 2)
 	updateDevices(devices)
@@ -79,13 +79,14 @@ func TestScreens(t *testing.T) {
 	if r, g, b, _ := capture(t).At(int(s(36)), int(s(60))).RGBA(); r>>8 != 0 || g>>8 != 0x69 || b>>8 != 0x58 {
 		t.Fatalf("slab color %x %x %x", r>>8, g>>8, b>>8)
 	}
-	setLook(true, true, 144)
+	setLook(true, true, 144, clientMin)
 	updateHistory(items)
+	setStatus("samsung SM-S931N · " + core.T("받기 완료 · Ctrl+V로 붙여넣으세요."))
 	snap("home-en-dark-150")
 	updateVersion = "0.5.0"
 	open(pageSettings)
 	snap("settings-en-dark-150")
-	setLook(false, false, 96)
+	setLook(false, false, 96, clientMax)
 	autoStart = true
 	refresh()
 	snap("settings-ko")

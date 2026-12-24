@@ -17,8 +17,9 @@ import (
 // are standard buttons, edits and a list box with owner-drawn looks, so keyboard
 // focus and screen readers keep working.
 const (
-	clientW = 480
-	clientH = 784
+	clientW   = 480
+	clientMax = 784
+	clientMin = 600
 
 	pagePair     = 1
 	pageHome     = 2
@@ -79,6 +80,7 @@ var (
 	theme    = light
 	dark     bool
 	dpi      = 96
+	clientH  = clientMax // Shrinks with the screen; the history list gives way.
 	fonts    = map[[3]int]uintptr{}
 	brushes  []uintptr
 	bgBrush  uintptr
@@ -104,7 +106,7 @@ var (
 
 type button struct {
 	id, page, style int
-	x, y, w, h      int
+	x, y, w, h      int // A negative y counts from the bottom edge.
 	glyph           string
 	text            func() string
 	on              func() bool
@@ -234,7 +236,7 @@ func buildControls() {
 		return core.T("파일과 링크 받을 기기") + "  " + targetName()
 	}})
 	add(&button{id: idHistClear, page: pageHome, style: styleLink, x: 376, y: 366, w: 80, h: 36, text: fixed("비우기")})
-	add(&button{id: idSettings, page: pageHome, style: styleIcon, x: 416, y: 734, w: 44, h: 44, glyph: glyphSettings, text: fixed("설정")})
+	add(&button{id: idSettings, page: pageHome, style: styleIcon, x: 416, y: -50, w: 44, h: 44, glyph: glyphSettings, text: fixed("설정")})
 
 	add(&button{id: idBack, page: pageSettings, style: styleIcon, x: 12, y: 14, w: 44, h: 44, glyph: glyphBack, text: fixed("뒤로")})
 	add(&button{id: idUpdate, page: pageSettings, style: styleSoft, x: 336, y: 106, w: 120, h: 44, text: func() string {
@@ -247,7 +249,7 @@ func buildControls() {
 	add(&button{id: idKeepOpen, page: pageSettings, style: styleToggle, x: 404, y: 280, w: 52, h: 32, text: fixed("창을 닫아도 계속 실행"), on: func() bool { return keepOpen }})
 	add(&button{id: idOpenFolder, page: pageSettings, style: styleSoft, x: 336, y: 376, w: 120, h: 44, text: fixed("폴더 열기")})
 	add(&button{id: idForget, page: pageSettings, style: styleDanger, x: 336, y: 474, w: 120, h: 44, text: fixed("연결 삭제")})
-	add(&button{id: cmdQuit, page: pageSettings, style: styleSoft, x: 336, y: 718, w: 120, h: 44, text: fixed("앱 종료")})
+	add(&button{id: cmdQuit, page: pageSettings, style: styleSoft, x: 336, y: -66, w: 120, h: 44, text: fixed("앱 종료")})
 
 	// Creation order is the Tab order.
 	ipBox = child("EDIT", core.T("허브 IP"), tabStop|0x80, 0)
@@ -289,14 +291,18 @@ func layout() {
 		user.NewProc("MoveWindow").Call(w, uintptr(s(x)), uintptr(s(y)), uintptr(s(width)), uintptr(s(height)), 0)
 	}
 	for _, b := range buttons {
-		place(b.handle, b.x, b.y, b.w, b.h)
+		y := b.y
+		if y < 0 {
+			y += clientH
+		}
+		place(b.handle, b.x, y, b.w, b.h)
 	}
 	place(ipBox, 40, 176, 400, 26)
 	place(codeBox, 40, 266, 400, 26)
 	for _, w := range []uintptr{ipBox, codeBox} {
 		send.Call(w, wmSetFont, font(16, 400, false), 0)
 	}
-	place(list, 24, 406, 432, 316)
+	place(list, 24, 406, 432, clientH-468)
 	send.Call(list, 0x01a0, 0, uintptr(s(61))) // LB_SETITEMHEIGHT
 	refresh()
 }
@@ -410,8 +416,8 @@ func paintWindow(target uintptr) {
 			if len(historyItems) == 0 {
 				text(core.T("아직 공유한 내용이 없습니다. 복사한 글, 링크, 사진, 파일이 여기에 표시됩니다."), 24, 408, 432, 60, 14, 400, theme.muted, wrapText)
 			}
-			c.fill(s(24), s(728), s(432), max(1, s(1)), theme.line)
-			text(core.T("창에 파일을 끌어 놓아도 보냅니다"), 24, 734, 380, 44, 13, 400, theme.muted, alignLeft)
+			c.fill(s(24), s(clientH-56), s(432), max(1, s(1)), theme.line)
+			text(core.T("창에 파일을 끌어 놓아도 보냅니다"), 24, clientH-50, 380, 44, 13, 400, theme.muted, alignLeft)
 		case pageSettings:
 			text(core.T("설정"), 60, 14, 380, 44, 22, 700, theme.ink, alignLeft)
 			group := func(name string, y int) { text(name, 24, y, 432, 22, 14, 700, theme.accent, alignLeft) }
@@ -429,7 +435,7 @@ func paintWindow(target uintptr) {
 			row(core.T("다운로드\\ClipBridge"), "", 376, theme.ink, theme.muted)
 			group(core.T("연결"), 444)
 			row(hubTitle(), hostIP, 475, theme.ink, theme.muted)
-			text(statusText, 24, 560, 432, 60, 14, 400, theme.muted, wrapText)
+			text(statusText, 24, clientH-64, 300, 40, 14, 400, theme.muted, wrapText)
 		}
 	})
 }
@@ -748,9 +754,19 @@ func openWindow() bool {
 			dpi = int(n)
 		}
 	}
+	fitScreen()
 	resize(style)
 	buildControls()
+	send.Call(window, 0x0127, 0x00010001, 0) // Hide focus rings until the keyboard is used.
 	return true
+}
+
+// fitScreen lowers the window on small or highly scaled screens.
+func fitScreen() {
+	var work rect
+	if ok, _, _ := user.NewProc("SystemParametersInfoW").Call(0x30, 0, uintptr(unsafe.Pointer(&work)), 0); ok != 0 {
+		clientH = min(clientMax, max(clientMin, int(work.B-work.T)*96/dpi-40)) // 40: title bar and frame
+	}
 }
 
 func resize(style uintptr) {

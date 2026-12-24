@@ -4,7 +4,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,6 +40,33 @@ func TestEveryMessageHasEnglish(t *testing.T) {
 	for ko, en := range english {
 		if strings.Count(ko, "%") != strings.Count(en, "%") {
 			t.Errorf("format mismatch: %q", ko)
+		}
+	}
+}
+
+// Swift and Kotlin pair both languages in place: tr("한국어", "English").
+func TestAppsPairEveryMessage(t *testing.T) {
+	hangul := regexp.MustCompile(`"[^"\n]*[가-힣][^"\n]*"`)
+	kotlin, _ := filepath.Glob("../android/src/kr/clipbridge/*.kt")
+	swift, _ := filepath.Glob("../Sources/ClipBridge/*.swift")
+	if len(kotlin) == 0 || len(swift) == 0 {
+		t.Fatal("sources not found")
+	}
+	for _, name := range append(kotlin, swift...) {
+		if strings.HasSuffix(name, "AutoPolicy.kt") { // Matches labels of other apps.
+			continue
+		}
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if code := strings.TrimSpace(line); strings.HasPrefix(code, "//") || strings.HasPrefix(code, "*") {
+				continue
+			}
+			if hangul.MatchString(line) && !strings.Contains(line, "tr(\"") {
+				t.Errorf("%s:%d: not translated: %s", name, i+1, strings.TrimSpace(line))
+			}
 		}
 	}
 }

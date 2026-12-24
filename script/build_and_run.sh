@@ -19,6 +19,8 @@ cat > "$contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>ClipBridge</string>
 <key>CFBundleIdentifier</key><string>kr.clipbridge.desktop</string>
 <key>CFBundleName</key><string>ClipBridge</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>

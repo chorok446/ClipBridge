@@ -282,7 +282,8 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)))
             addView(ui.column().apply {
                 addView(ui.oneLine(item.preview, 15, ui.ink))
-                addView(ui.oneLine("${item.from.ifEmpty { "이 휴대폰" }.substringAfterLast(" · ")} · ${ago(item.at)}", 13, ui.muted))
+                val from = if (item.from.isEmpty()) tr("이 휴대폰", "This phone") else item.from.substringAfterLast(" · ")
+                addView(ui.oneLine("$from · ${ago(item.at)}", 13, ui.muted))
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(14) })
             setOnClickListener { if (item.kind == "file") receiveFile(item.id) else transfer("get", null, item.id) }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
