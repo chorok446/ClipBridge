@@ -68,5 +68,5 @@ internal object ClipImage {
     }
 
     fun unavailable(): String =
-        "이미지를 읽지 못했습니다. 갤러리에서 공유 → ClipBridge를 이용하세요."
+        tr("이미지를 읽지 못했습니다. 갤러리에서 공유 → ClipBridge를 이용하세요.", "Couldn't read the image. In your gallery, use Share → ClipBridge.")
 }

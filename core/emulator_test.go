@@ -3,6 +3,9 @@
 package core
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"net"
 	"os"
 	"path/filepath"
@@ -51,6 +54,26 @@ func TestEmulatorHub(t *testing.T) {
 			write("reply", out.Text+"|"+out.ID+"|"+out.Error)
 		case "send":
 			h.handle(Request{Op: "put", Text: "Desktop to Android ✅"}, true)
+		case "link":
+			h.handle(Request{Op: "openLink", Text: "https://example.org/travel"}, true)
+		case "file":
+			if _, err := h.storeFileFromReader("local", "회의 자료.pdf", "", 2400000, strings.NewReader(strings.Repeat("x", 2400000))); err != nil {
+				t.Fatal(err)
+			}
+		case "picture":
+			var b bytes.Buffer
+			if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 300, 200))); err != nil {
+				t.Fatal(err)
+			}
+			h.handle(Request{Op: "putImage", Image: b.Bytes(), Size: b.Len()}, true)
+		case "files":
+			names := ""
+			h.mu.Lock()
+			for _, f := range h.files {
+				names += f.info.Name + " " + humanBytes(f.info.Size) + "\n"
+			}
+			h.mu.Unlock()
+			write("reply", names)
 		case "clear":
 			h.mu.Lock()
 			h.clear()

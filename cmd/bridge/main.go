@@ -8,6 +8,7 @@ import (
 )
 
 func main() {
+	core.English = os.Getenv("CLIPBRIDGE_LANG") == "en"
 	out := json.NewEncoder(os.Stdout)
 	d := core.NewDesktop(func(e core.Event) {
 		if out.Encode(e) != nil {

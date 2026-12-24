@@ -67,6 +67,7 @@ type Request struct {
 	Target string `json:"target,omitempty"`
 	Device string `json:"device,omitempty"`
 	Name   string `json:"name,omitempty"`
+	Lang   string `json:"lang,omitempty"` // "en" translates errors and previews in the reply
 }
 
 type Reply struct {

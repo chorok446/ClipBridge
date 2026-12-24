@@ -86,7 +86,7 @@ func (u updater) open(ctx context.Context, url string) (io.ReadCloser, error) {
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
-		return nil, fmt.Errorf("업데이트 서버 응답 %d", res.StatusCode)
+		return nil, fmt.Errorf(T("업데이트 서버 응답 %d"), res.StatusCode)
 	}
 	return res.Body, nil
 }
@@ -195,7 +195,7 @@ func (u updater) installApp(tag, app string) error {
 	} {
 		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
 			os.RemoveAll(work)
-			return fmt.Errorf("새 앱을 준비하지 못했습니다: %s", bytes.TrimSpace(out))
+			return fmt.Errorf(T("새 앱을 준비하지 못했습니다: %s"), bytes.TrimSpace(out))
 		}
 	}
 	backup := filepath.Join(work, "previous.app")
@@ -244,21 +244,21 @@ func (d *Desktop) checkUpdate(quiet bool) {
 	case newer(tag, Version):
 		d.event(Event{Kind: "update", Value: strings.TrimPrefix(tag, "v")})
 	case !quiet:
-		d.status("최신 버전입니다 · " + Version)
+		d.status(T("최신 버전입니다 · ") + Version)
 	}
 }
 
 func (d *Desktop) updateFailure(err error) {
 	if errors.Is(err, errNoRelease) {
-		d.status("업데이트 확인 실패 · " + err.Error())
+		d.status(T("업데이트 확인 실패 · ") + T(err.Error()))
 		return
 	}
 	var netErr interface{ Timeout() bool }
 	if errors.As(err, &netErr) {
-		d.status("업데이트 서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요")
+		d.status(T("업데이트 서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요"))
 		return
 	}
-	d.status("업데이트 실패 · " + err.Error())
+	d.status(T("업데이트 실패 · ") + T(err.Error()))
 }
 
 func (d *Desktop) installUpdate() {
@@ -266,6 +266,7 @@ func (d *Desktop) installUpdate() {
 		return
 	}
 	defer d.updating.Unlock()
+	defer d.event(Event{Kind: "updateIdle"})
 	u := newUpdater()
 	tag, err := u.latest()
 	if err != nil {
@@ -273,10 +274,10 @@ func (d *Desktop) installUpdate() {
 		return
 	}
 	if !newer(tag, Version) {
-		d.status("최신 버전입니다 · " + Version)
+		d.status(T("최신 버전입니다 · ") + Version)
 		return
 	}
-	d.status("업데이트 내려받는 중 · " + tag)
+	d.status(T("업데이트 내려받는 중 · ") + tag)
 	path, err := os.Executable()
 	if err == nil {
 		switch runtime.GOOS {

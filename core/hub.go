@@ -195,6 +195,10 @@ func (h *hub) serve() {
 			default:
 				out = h.handle(req, false)
 			}
+			if req.Lang == "en" {
+				out.Error = translate(out.Error)
+				translateHistory(out.History)
+			}
 			if len(out.Image) > 0 {
 				c.SetDeadline(time.Now().Add(imageTimeout))
 			}
@@ -298,7 +302,7 @@ func cleanDeviceName(s string) string {
 func LocalDeviceName() string {
 	host, _ := os.Hostname()
 	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
-	prefix := "데스크톱"
+	prefix := T("데스크톱")
 	if runtime.GOOS == "darwin" {
 		prefix = "Mac"
 	} else if runtime.GOOS == "windows" {
@@ -328,7 +332,7 @@ func (h *hub) nameOf(author string) string {
 	if name := h.id.Names[author]; name != "" {
 		return name
 	}
-	return "기기 " + publicDeviceID(author)[:4]
+	return T("기기 ") + publicDeviceID(author)[:4]
 }
 
 func (h *hub) devicesFor(caller string) []DeviceInfo {

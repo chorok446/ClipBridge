@@ -1,0 +1,6 @@
+<resources>
+    <string name="clipboard_summary">복사 버튼과 복사 알림을 감지하여 등록한 기기끼리 텍스트를 전송합니다.</string>
+    <string name="clipboard_description">ClipBridge에서 자동 공유를 켜면 복사 버튼과 복사 알림의 문구를 기기 안에서 확인합니다. 복사가 감지되면 잠시 창을 열어 클립보드 텍스트와 사용자가 자동 전송을 선택한 이미지를 읽고, 등록한 허브로 암호화해 보냅니다. 양방향 모드에서는 다른 기기에서 보낸 텍스트가 이 기기의 클립보드를 바꿉니다. 민감한 내용도 공유될 수 있습니다. 앱이나 알림에서 중지할 수 있습니다.</string>
+    <string name="tile_send">복사본 보내기</string>
+    <string name="tile_receive">복사본 받기</string>
+</resources>

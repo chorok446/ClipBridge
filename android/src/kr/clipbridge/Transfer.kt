@@ -50,7 +50,7 @@ internal object Transfer {
     }
 
     class DeviceEntry(val id: String, val name: String)
-    class HistoryEntry(val id: String, val kind: String, val preview: String, val url: String, val at: Long)
+    class HistoryEntry(val id: String, val kind: String, val preview: String, val url: String, val at: Long, val from: String)
 
     fun interface HistoryCallback {
         fun done(ok: Boolean, items: List<HistoryEntry>, devices: List<DeviceEntry>, message: String)
@@ -60,7 +60,7 @@ internal object Transfer {
         val req = JSONObject()
             .put("op", "putImage")
             .put("token", token)
-            .put("device", deviceName())
+            .put("device", deviceName()).put("lang", tr("ko", "en"))
             .put("size", image.size)
             .toString()
         return JSONObject(Wire.exchange(host, 48321, pin, false, req, false, calls, image).response)
@@ -72,7 +72,7 @@ internal object Transfer {
         val pin = pref.getString("pin", "") ?: ""
         val token = pref.getString("token", "") ?: ""
         if (address.isEmpty() || pin.isEmpty() || token.isEmpty()) {
-            cb.done(false, emptyList(), emptyList(), "허브 연결 정보를 확인하세요.")
+            cb.done(false, emptyList(), emptyList(), tr("허브 연결 정보를 확인하세요.", "Check the hub connection."))
             return
         }
         IO.execute {
@@ -80,7 +80,7 @@ internal object Transfer {
                 val req = JSONObject()
                     .put("op", if (clear) "clearHistory" else "history")
                     .put("token", token)
-                    .put("device", deviceName())
+                    .put("device", deviceName()).put("lang", tr("ko", "en"))
                 val r = Wire.exchange(address, 48321, pin, false, req.toString())
                 val reply = JSONObject(r.response)
                 if (reply.has("error")) {
@@ -99,7 +99,8 @@ internal object Transfer {
                                 obj.optString("kind", "text"),
                                 obj.optString("preview", ""),
                                 obj.optString("url", ""),
-                                obj.optLong("at", 0L)
+                                obj.optLong("at", 0L),
+                                obj.optString("from", "")
                             )
                         )
                     }
@@ -109,18 +110,18 @@ internal object Transfer {
                 if (devArr != null) {
                     for (i in 0 until devArr.length()) {
                         val obj = devArr.getJSONObject(i)
-                        devs.add(DeviceEntry(obj.getString("id"), obj.optString("name", "기기")))
+                        devs.add(DeviceEntry(obj.getString("id"), obj.optString("name", tr("기기", "Device"))))
                     }
                 }
                 a.runOnUiThread {
                     if (!a.isFinishing && !a.isDestroyed) {
-                        cb.done(true, list, devs, if (clear) "최근 공유 기록을 비웠습니다." else "")
+                        cb.done(true, list, devs, if (clear) tr("최근 공유 기록을 비웠습니다.", "Recent items cleared.") else "")
                     }
                 }
             } catch (_: Exception) {
                 a.runOnUiThread {
                     if (!a.isFinishing && !a.isDestroyed) {
-                        cb.done(false, emptyList(), emptyList(), "기록 조회 실패 · 허브 연결을 확인하세요.")
+                        cb.done(false, emptyList(), emptyList(), "") // Empty: the hub did not answer.
                     }
                 }
             }
@@ -136,14 +137,14 @@ internal object Transfer {
             var sent = 0
             try {
                 for (uri in uris) {
-                    a.runOnUiThread { progress("파일 전송 중… (${sent + 1}/${uris.size})") }
+                    a.runOnUiThread { progress(tr("파일 전송 중… (${sent + 1}/${uris.size})", "Sending files… (${sent + 1}/${uris.size})")) }
                     ClipFile.send(a, address, pin, token, uri, target)
                     sent++
                 }
-                a.runOnUiThread { cb.done(true, "파일 ${uris.size}개를 보냈습니다. 허브에서 10분간 받을 수 있어요.") }
+                a.runOnUiThread { cb.done(true, tr("파일 ${uris.size}개를 보냈습니다. 허브에서 10분간 받을 수 있어요.", "Sent ${uris.size} file${if (uris.size == 1) "" else "s"}. Available on the hub for 10 minutes.")) }
             } catch (e: Exception) {
-                val reason = if (e is ClipFile.Rejected) e.message else "네트워크와 허브를 확인하세요."
-                a.runOnUiThread { cb.done(false, "${uris.size}개 중 ${sent}개 전송 · $reason") }
+                val reason = if (e is ClipFile.Rejected) e.message else tr("네트워크와 허브를 확인하세요.", "Check the network and hub.")
+                a.runOnUiThread { cb.done(false, tr("${uris.size}개 중 ${sent}개 전송 · $reason", "Sent $sent of ${uris.size} · $reason")) }
             }
         }
     }
@@ -156,10 +157,10 @@ internal object Transfer {
         IO.execute {
             try {
                 val name = ClipFile.receive(a, address, pin, token, itemId)
-                a.runOnUiThread { cb.done(true, "저장 완료 · 다운로드/ClipBridge/$name") }
+                a.runOnUiThread { cb.done(true, tr("저장 완료 · 다운로드/ClipBridge/$name", "Saved · Download/ClipBridge/$name")) }
             } catch (e: Exception) {
-                val reason = if (e is ClipFile.Rejected) e.message else "저장 공간과 허브 연결을 확인하세요."
-                a.runOnUiThread { cb.done(false, "파일 받기 실패 · $reason") }
+                val reason = if (e is ClipFile.Rejected) e.message else tr("저장 공간과 허브 연결을 확인하세요.", "Check your storage and the hub connection.")
+                a.runOnUiThread { cb.done(false, tr("파일 받기 실패 · $reason", "Couldn't receive the file · $reason")) }
             }
         }
     }
@@ -170,13 +171,13 @@ internal object Transfer {
         val pin = pref.getString("pin", "") ?: ""
         val token = pref.getString("token", "") ?: ""
         if (address.isEmpty() || pin.isEmpty() || token.isEmpty()) {
-            cb.done(false, "먼저 허브에 연결하세요.")
+            cb.done(false, tr("먼저 허브에 연결하세요.", "Connect to a hub first."))
             return
         }
         var raw = explicitText
         if (raw == null) {
             if (!a.hasWindowFocus()) {
-                cb.done(false, "화면 잠금을 해제한 뒤 다시 시도하세요.")
+                cb.done(false, tr("화면 잠금을 해제한 뒤 다시 시도하세요.", "Unlock the screen and try again."))
                 return
             }
             val board = a.getSystemService(ClipboardManager::class.java)
@@ -184,7 +185,7 @@ internal object Transfer {
         }
         val url = extractUrl(raw)
         if (url == null) {
-            cb.done(false, "먼저 http:// 또는 https:// 링크를 복사하세요.")
+            cb.done(false, tr("먼저 http:// 또는 https:// 링크를 복사하세요.", "Copy an http:// or https:// link first."))
             return
         }
         IO.execute {
@@ -192,7 +193,7 @@ internal object Transfer {
                 val req = JSONObject()
                     .put("op", "openLink")
                     .put("token", token)
-                    .put("device", deviceName())
+                    .put("device", deviceName()).put("lang", tr("ko", "en"))
                     .put("text", url)
                 if (target.isNotEmpty()) req.put("target", target)
                 val r = Wire.exchange(address, 48321, pin, false, req.toString())
@@ -204,13 +205,13 @@ internal object Transfer {
                 }
                 a.runOnUiThread {
                     if (!a.isFinishing && !a.isDestroyed) {
-                        cb.done(true, "선택한 기기의 브라우저로 링크를 열었습니다.")
+                        cb.done(true, tr("선택한 기기의 브라우저로 링크를 열었습니다.", "Link sent to the browser."))
                     }
                 }
             } catch (_: Exception) {
                 a.runOnUiThread {
                     if (!a.isFinishing && !a.isDestroyed) {
-                        cb.done(false, "링크 전송 실패 · 네트워크와 허브를 확인하세요.")
+                        cb.done(false, tr("링크 전송 실패 · 네트워크와 허브를 확인하세요.", "Couldn't send the link · Check the network and hub."))
                     }
                 }
             }
@@ -232,11 +233,11 @@ internal object Transfer {
         val address = if (pairing) ip.trim() else host(a)
         val key = code.replace("-", "").replace(" ", "").trim().uppercase(Locale.ROOT)
         if (address.isEmpty()) {
-            cb.done(false, "먼저 ClipBridge 앱에서 허브에 연결하세요.")
+            cb.done(false, tr("먼저 ClipBridge 앱에서 허브에 연결하세요.", "Connect to a hub in the ClipBridge app first."))
             return
         }
         if (pairing && !KEY_PATTERN.matches(key)) {
-            cb.done(false, "허브에 표시된 연결 코드 22자를 입력하세요.")
+            cb.done(false, tr("허브에 표시된 연결 코드 22자를 입력하세요.", "Enter the 22-character code shown on the hub."))
             return
         }
         val board = a.getSystemService(ClipboardManager::class.java)
@@ -245,19 +246,19 @@ internal object Transfer {
         if (op == "put") {
             if (text == null && imageUri == null) {
                 if (!a.hasWindowFocus()) {
-                    cb.done(false, "화면 잠금을 해제한 뒤 다시 시도하세요.")
+                    cb.done(false, tr("화면 잠금을 해제한 뒤 다시 시도하세요.", "Unlock the screen and try again."))
                     return
                 }
                 val clip = board.primaryClip
                 if (ClipText.blocked(clip)) {
-                    cb.done(false, "민감한 항목과 방금 받은 항목은 공유하지 않습니다.")
+                    cb.done(false, tr("민감한 항목과 방금 받은 항목은 공유하지 않습니다.", "Sensitive and just-received items aren't shared."))
                     return
                 }
                 imageUri = ClipImage.fromClip(clip)
                 text = ClipText.plain(clip)
             }
             if (imageUri == null && (text.isNullOrEmpty() || text.contains("\u0000") || text.toByteArray(Charsets.UTF_8).size > 65536)) {
-                cb.done(false, "텍스트 또는 이미지 한 장을 먼저 복사하세요.")
+                cb.done(false, tr("텍스트 또는 이미지 한 장을 먼저 복사하세요.", "Copy some text or one image first."))
                 return
             }
         }
@@ -278,11 +279,11 @@ internal object Transfer {
                     val res = upload(address, pin, token, Wire.Calls(), data)
                     val ok = res.has("id")
                     a.runOnUiThread {
-                        cb.done(ok, if (ok) "이미지를 보냈습니다." else "전송 실패 · Mac 허브를 업데이트하세요.")
+                        cb.done(ok, if (ok) tr("이미지를 보냈습니다.", "Image sent.") else tr("전송 실패 · Mac 허브를 업데이트하세요.", "Couldn't send · Update the Mac hub."))
                     }
                     return@execute
                 }
-                val req = JSONObject().put("op", op).put("device", deviceName())
+                val req = JSONObject().put("op", op).put("device", deviceName()).put("lang", tr("ko", "en"))
                 if (pairing) req.put("code", key.substring(16)) else req.put("token", token)
                 if (op == "put") req.put("text", payload)
                 if (op == "get") {
@@ -308,31 +309,31 @@ internal object Transfer {
                     if (a.isFinishing || a.isDestroyed) return@runOnUiThread
                     if (op == "get") {
                         if (!a.hasWindowFocus()) {
-                            cb.done(false, "다시 받기를 눌러 주세요.")
+                            cb.done(false, tr("다시 받기를 눌러 주세요.", "Please try receiving again."))
                             return@runOnUiThread
                         }
                         if (incomingImage != null && incomingImage.isNotEmpty()) {
                             if (!ClipProvider.writeToClipboard(a, board, incomingImage)) {
-                                cb.done(false, "이미지를 클립보드에 저장하지 못했습니다.")
+                                cb.done(false, tr("이미지를 클립보드에 저장하지 못했습니다.", "Couldn't put the image on the clipboard."))
                                 return@runOnUiThread
                             }
-                            cb.done(true, "이미지 복사 완료 · 붙여넣으세요.")
+                            cb.done(true, tr("이미지 복사 완료 · 붙여넣으세요.", "Image copied · Ready to paste."))
                             return@runOnUiThread
                         }
                         ClipText.write(board, result)
                     }
                     val doneMsg = when {
-                        pairing -> "허브에 연결했습니다."
-                        op == "get" -> "복사 완료 · 붙여넣으세요."
-                        else -> "공유 완료 · 2분간 받을 수 있어요."
+                        pairing -> tr("허브에 연결했습니다.", "Connected to the hub.")
+                        op == "get" -> tr("복사 완료 · 붙여넣으세요.", "Copied · Ready to paste.")
+                        else -> tr("공유 완료 · 2분간 받을 수 있어요.", "Sent · Available for 2 minutes.")
                     }
                     cb.done(true, doneMsg)
                 }
             } catch (e: Exception) {
                 val message = if (e is SSLHandshakeException) {
-                    "허브 인증 실패 · IP와 코드를 확인하세요."
+                    tr("허브 인증 실패 · IP와 코드를 확인하세요.", "Couldn't verify the hub · Check the IP address and code.")
                 } else {
-                    "연결 실패 · 허브 IP, Wi-Fi 또는 VPN을 확인하세요."
+                    tr("연결 실패 · 허브 IP, Wi-Fi 또는 VPN을 확인하세요.", "Couldn't connect · Check the hub IP address, Wi-Fi or VPN.")
                 }
                 a.runOnUiThread { cb.done(false, message) }
             }

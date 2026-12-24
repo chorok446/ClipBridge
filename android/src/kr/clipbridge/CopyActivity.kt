@@ -15,7 +15,7 @@ class CopyActivity : Activity() {
         val pad = (18 * resources.displayMetrics.density).toInt()
         val message = TextView(this).apply {
             setPadding(pad, pad, pad, pad)
-            text = "ClipBridge  ·  복사본 확인 중"
+            text = tr("ClipBridge  ·  복사본 확인 중", "ClipBridge  ·  Checking the clipboard")
             postDelayed({ finish() }, 1200)
         }
         setContentView(message)

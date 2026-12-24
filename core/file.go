@@ -316,15 +316,21 @@ func (h *hub) lookupFile(sender, itemID string) (spooledFile, error) {
 }
 
 func (h *hub) serveFile(c net.Conn, r Request) {
+	refuse := func(message string) {
+		if r.Lang == "en" {
+			message = translate(message)
+		}
+		_ = writePacket(c, Reply{Error: message})
+	}
 	sender := digest([]byte(r.Token))
 	sf, err := h.lookupFile(sender, r.ItemID)
 	if err != nil {
-		_ = writePacket(c, Reply{Error: err.Error()})
+		refuse(err.Error())
 		return
 	}
 	f, err := os.Open(sf.path)
 	if err != nil {
-		_ = writePacket(c, Reply{Error: "임시 파일을 읽을 수 없습니다"})
+		refuse("임시 파일을 읽을 수 없습니다")
 		return
 	}
 	defer f.Close()

@@ -29,6 +29,10 @@ fun main() {
     check(!AutoPolicy.fresh(6200, 5100, 9000, 5800, 9200))
     check(!AutoPolicy.fresh(8900, 5100, 9000, 8100, 13000))
     check(!AutoPolicy.fresh(9800, 5100, 9000, 8100, 9200))
+    for (send in listOf(true, false)) for (receive in listOf(true, false)) {
+        val mode = AutoPolicy.mode(send, receive)
+        if (AutoPolicy.sends(mode) != send || AutoPolicy.receives(mode) != receive) throw AssertionError("mode")
+    }
     if (!Versions.newer("v0.10.0", "0.9.9") || Versions.newer("v0.4.0", "0.4.0")
         || Versions.newer("v0.3.9", "0.4.0") || Versions.newer("v0.5.0-beta", "0.4.0") || Versions.newer("", "0.4.0")
     ) throw AssertionError("version order")
