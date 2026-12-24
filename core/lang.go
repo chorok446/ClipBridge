@@ -33,9 +33,10 @@ func translateHistory(list []HistoryItem) {
 }
 
 var english = map[string]string{
-	"공개된 릴리스가 없습니다":    "No public release was found",
-	"업데이트 서버 응답 %d":    "The update server answered %d",
-	"업데이트 검증 정보가 없습니다": "The update has no checksum",
+	"공개된 릴리스가 없습니다":                               "No public release was found",
+	"업데이트 서버 응답 %d":                               "The update server answered %d",
+	"업데이트 서명이 올바르지 않아 설치하지 않았습니다":                 "The update signature is not valid, so it was not installed",
+	"업데이트 검증 정보가 없습니다":                            "The update has no checksum",
 	"앱 폴더에 쓸 수 없습니다. 앱을 쓰기 가능한 폴더로 옮긴 뒤 다시 시도하세요": "Can't write to the app's folder. Move the app to a writable folder and try again",
 	"업데이트 파일 검증에 실패해 설치하지 않았습니다":                  "The update didn't match its checksum and was not installed",
 	"앱을 응용 프로그램 폴더로 옮긴 뒤 다시 실행하세요":                "Move the app to Applications and open it again",

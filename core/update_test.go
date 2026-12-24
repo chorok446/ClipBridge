@@ -1,7 +1,9 @@
 package core
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
@@ -41,7 +43,12 @@ func fakeRelease(t *testing.T, files map[string][]byte, sums map[string][]byte) 
 		sum := sha256.Sum256(data)
 		list += hex.EncodeToString(sum[:]) + "  " + name + "\n"
 	}
-	all := map[string][]byte{"SHA256SUMS.txt": []byte(list)}
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := ed25519.Sign(private, UpdateMessage("v9.0.0", []byte(list)))
+	all := map[string][]byte{"SHA256SUMS.txt": []byte(list), "SHA256SUMS.txt.sig": []byte(base64.StdEncoding.EncodeToString(signature) + "\n")}
 	for name, data := range files {
 		all[name] = data
 	}
@@ -52,7 +59,7 @@ func fakeRelease(t *testing.T, files map[string][]byte, sums map[string][]byte) 
 		w.Header().Set("Location", server.URL+"/releases/tag/v9.0.0")
 		w.WriteHeader(http.StatusFound)
 	})
-	u := updater{server.URL + "/releases", server.Client()}
+	u := updater{server.URL + "/releases", base64.StdEncoding.EncodeToString(public), server.Client()}
 	tag, err := u.latest()
 	if err != nil || tag != "v9.0.0" {
 		t.Fatalf("latest: %q %v", tag, err)
@@ -77,7 +84,12 @@ func TestInstallExe(t *testing.T) {
 		t.Fatal("installed a file without a checksum")
 	}
 	u, tag = fakeRelease(t, good, good)
-	hijacked := updater{u.base + "/elsewhere", u.client}
+	stranger := u
+	stranger.key = UpdateKey
+	if stranger.installExe(tag, exe) == nil || read(exe) != "old" {
+		t.Fatal("installed an update signed with another key")
+	}
+	hijacked := updater{u.base + "/elsewhere", u.key, u.client}
 	if _, err := hijacked.latest(); err != errNoRelease {
 		t.Fatalf("missing release: %v", err)
 	}
@@ -141,5 +153,32 @@ func TestInstallApp(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 1 {
 		t.Fatalf("temporary files left: %v", left)
+	}
+}
+
+func TestUpdateSignature(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(public)
+	sums := []byte("aa  ClipBridge.exe\n")
+	signature := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(private, UpdateMessage("v1.2.3", sums))))
+	if !VerifyUpdate(key, "v1.2.3", sums, append(signature, '\n')) {
+		t.Fatal("rejected a valid signature")
+	}
+	for name, ok := range map[string]bool{
+		"replayed as a newer version": VerifyUpdate(key, "v1.2.4", sums, signature),
+		"changed list":                VerifyUpdate(key, "v1.2.3", []byte("bb  ClipBridge.exe\n"), signature),
+		"another key":                 VerifyUpdate(UpdateKey, "v1.2.3", sums, signature),
+		"no signature":                VerifyUpdate(key, "v1.2.3", sums, nil),
+		"no key":                      VerifyUpdate("", "v1.2.3", sums, signature),
+	} {
+		if ok {
+			t.Errorf("accepted: %s", name)
+		}
+	}
+	if raw, err := base64.StdEncoding.DecodeString(UpdateKey); err != nil || len(raw) != ed25519.PublicKeySize {
+		t.Fatal("UpdateKey is not an Ed25519 public key")
 	}
 }

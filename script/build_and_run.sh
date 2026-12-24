@@ -11,8 +11,9 @@ mkdir -p "$contents"/{MacOS,Helpers,Resources}
 cp LICENSE THIRD_PARTY_NOTICES.txt Sources/AppIcon.icns "$contents/Resources/"
 go build -trimpath -o "$contents/Helpers/clipbridge-core" ./cmd/bridge
 export CLANG_MODULE_CACHE_PATH="$ROOT/.tooling/clang"
-swift build --product ClipBridge
-cp "$(swift build --show-bin-path)/ClipBridge" "$contents/MacOS/"
+swift build -c release --product ClipBridge
+cp "$(swift build -c release --show-bin-path)/ClipBridge" "$contents/MacOS/"
+strip -S -x "$contents/MacOS/ClipBridge" # Debug records contain local folder names.
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
