@@ -6,6 +6,16 @@ import UniformTypeIdentifiers
 struct DeviceInfo: Decodable, Identifiable, Hashable {
     var id: String
     var name: String
+    var seen: Int64?
+
+    /// Tells apart devices with the same name, such as a phone that was connected again.
+    var activity: String {
+        guard let seen else { return tr("허브를 켠 뒤 접속하지 않음", "Not seen since the hub started") }
+        let minutes = max(0, Int(Date().timeIntervalSince1970) - Int(seen)) / 60
+        if minutes < 1 { return tr("방금 접속", "Active just now") }
+        if minutes < 60 { return tr("\(minutes)분 전 접속", "Active \(minutes) min ago") }
+        return minutes < 1440 ? tr("\(minutes / 60)시간 전 접속", "Active \(minutes / 60) h ago") : tr("\(minutes / 1440)일 전 접속", "Active \(minutes / 1440) d ago")
+    }
 }
 
 /// "Mac · mini" is shown as "mini".
@@ -53,6 +63,7 @@ struct Event: Decodable {
 final class Model: ObservableObject {
     @Published var mode = ""
     @Published var revoke = false
+    @Published var removing: DeviceInfo?
     @Published var host = ""
     @Published var code = ""
     @Published var invitation = ""
@@ -336,6 +347,7 @@ final class Model: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
                 if self?.invitation == e.value { self?.invitation = ""; self?.status = tr("코드가 만료되었습니다.", "The code expired.") }
             }
+        case "count": count = e.count
         case "paired":
             count = e.count; invitation = ""
             if count > 0 { status = tr("새 기기를 연결했습니다.", "New device connected.") }
