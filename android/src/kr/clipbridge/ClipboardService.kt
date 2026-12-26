@@ -63,6 +63,7 @@ class ClipboardService : AccessibilityService() {
     }
     private val sendQueue = Executors.newSingleThreadExecutor()
     private val watchQueue = Executors.newSingleThreadExecutor()
+    private val fileQueue = Executors.newSingleThreadExecutor() // A large file must not hold up the clipboard.
     @Volatile
     private var session: Session? = null
     private var lastTrigger = 0L
@@ -212,6 +213,18 @@ class ClipboardService : AccessibilityService() {
         }
     }
 
+    private fun receiveFile(s: Session, id: String, name: String, from: String) {
+        if (session !== s) return
+        main.post { notice(s, tr("파일 받는 중 · ", "Receiving file · ") + name) }
+        val result = try {
+            tr("${from}파일을 받았습니다 · ", "${from}File received · ") +
+                ClipFile.receive(this, s.host, s.pin, s.token, id, s.calls)
+        } catch (_: Exception) {
+            tr("파일 받기 실패 · 앱의 최근 공유 기록에서 다시 받으세요", "Couldn't receive the file · Try again from Recent in the app")
+        }
+        main.post { notice(s, result) }
+    }
+
     private fun watch(s: Session, after: String, failures: Int) {
         if (session !== s) return
         if (!unlocked(this)) {
@@ -234,19 +247,10 @@ class ClipboardService : AccessibilityService() {
                 val image = res.binary
                 val file = r.optJSONObject("file")
                 if (after.isNotEmpty() && next != after && file != null) {
-                    main.post { notice(s, tr("파일 받는 중 · ", "Receiving file · ") + file.optString("name")) }
-                    val result = try {
-                        tr("${from}파일을 받았습니다 · ", "${from}File received · ") +
-                            ClipFile.receive(this, s.host, s.pin, s.token, file.getString("id"), s.calls)
-                    } catch (_: Exception) {
-                        tr("파일 받기 실패 · 앱의 최근 공유 기록에서 다시 받으세요", "Couldn't receive the file · Try again from Recent in the app")
-                    }
+                    val id = file.getString("id")
+                    fileQueue.execute { receiveFile(s, id, file.optString("name"), from) }
                     // Advance even if the screen locked meanwhile, or the file would be saved twice.
-                    main.post {
-                        if (session !== s) return@post
-                        notice(s, result)
-                        watch(s, next, 0)
-                    }
+                    main.post { watch(s, next, 0) }
                     return@execute
                 }
                 main.post {
@@ -317,6 +321,7 @@ class ClipboardService : AccessibilityService() {
         updates.removeCallbacksAndMessages(null)
         sendQueue.shutdownNow()
         watchQueue.shutdownNow()
+        fileQueue.shutdownNow()
         getSystemService(NotificationManager::class.java).cancel(NOTICE)
         super.onDestroy()
     }

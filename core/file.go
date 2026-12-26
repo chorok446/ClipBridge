@@ -1,7 +1,7 @@
 package core
 
 import (
-	"crypto/tls"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -103,7 +104,8 @@ func DownloadsDir() (string, error) {
 	return dir, nil
 }
 
-// SaveUniqueFile atomically creates a non-colliding file in dir and writes exact expectedSize bytes.
+// SaveUniqueFile writes exactly expectedSize bytes to a hidden partial file and gives it
+// a non-colliding name in dir only once it is complete and marked as received.
 func SaveUniqueFile(dir, rawName string, src io.Reader, expectedSize int) (string, error) {
 	if expectedSize < 1 || expectedSize > MaxFile {
 		return "", errors.New("파일 크기는 1 B 이상 100 MiB 이하여야 합니다")
@@ -111,43 +113,63 @@ func SaveUniqueFile(dir, rawName string, src io.Reader, expectedSize int) (strin
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}
+	partial := filepath.Join(dir, partialPrefix+secret()[:12]+partialSuffix)
+	f, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(partial) // Already gone after a successful rename.
+	_, err = io.CopyN(f, src, int64(expectedSize))
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return "", err
+	}
+	markReceived(partial)
+
 	safe := SanitizeFileName(rawName)
 	ext := filepath.Ext(safe)
 	stem := strings.TrimSuffix(safe, ext)
-	var dest *os.File
-	var finalPath string
 	for i := 0; i < 1000; i++ {
 		name := safe
 		if i > 0 {
 			name = fmt.Sprintf("%s (%d)%s", stem, i, ext)
 		}
 		candidate := filepath.Join(dir, name)
-		f, err := os.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-		if err == nil {
-			dest = f
-			finalPath = candidate
-			break
+		// Rename overwrites, so claim the name first. Hard links would not need this,
+		// but exFAT and some network disks lack them.
+		claim, err := os.OpenFile(candidate, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if os.IsExist(err) {
+			continue
 		}
-		if !os.IsExist(err) {
-			return "", err
-		}
-	}
-	if dest == nil {
-		return "", errors.New("동일한 이름의 파일이 너무 많습니다")
-	}
-	written, err := io.CopyN(dest, src, int64(expectedSize))
-	closeErr := dest.Close()
-	if err != nil || written != int64(expectedSize) || closeErr != nil {
-		os.Remove(finalPath)
 		if err != nil {
 			return "", err
 		}
-		if closeErr != nil {
-			return "", closeErr
+		claim.Close()
+		if err := os.Rename(partial, candidate); err != nil {
+			os.Remove(candidate)
+			return "", err
 		}
-		return "", errFormat
+		return candidate, nil
 	}
-	return finalPath, nil
+	return "", errors.New("동일한 이름의 파일이 너무 많습니다")
+}
+
+const (
+	partialPrefix = ".clipbridge-"
+	partialSuffix = ".part"
+)
+
+// cleanPartials removes downloads that a killed app left behind. Newer ones may
+// still be in progress.
+func cleanPartials(dir string) {
+	found, _ := filepath.Glob(filepath.Join(dir, partialPrefix+"*"+partialSuffix))
+	for _, path := range found {
+		if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) > 2*fileTimeout {
+			_ = os.Remove(path)
+		}
+	}
 }
 
 // The spool lives beside the identity so that a killed hub's leftovers are
@@ -195,7 +217,20 @@ func (h *hub) pruneFiles() {
 		total += f.info.Size
 		kept = append(kept, f)
 	}
+	clear(h.files[len(kept):])
 	h.files = kept
+	h.forgetMissingFiles()
+}
+
+// forgetMissingFiles drops history entries and events that offer a file the hub no
+// longer holds. Called under h.mu.
+func (h *hub) forgetMissingFiles() {
+	held := map[string]bool{}
+	for _, f := range h.files {
+		held[f.info.ID] = true
+	}
+	h.history = slices.DeleteFunc(h.history, func(e historyEntry) bool { return e.meta.Kind == "file" && !held[e.meta.ID] })
+	h.events = slices.DeleteFunc(h.events, func(e busEvent) bool { return e.kind == "file" && !held[e.id] })
 }
 
 // Called under h.mu.
@@ -244,7 +279,7 @@ func (h *hub) storeFileFromReader(sender, rawName, target string, size int, src 
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed || (sender != "local" && !h.id.Clients[sender]) {
+	if h.closed || (sender != "local" && !h.id.Clients[sender]) || !h.validTarget(target) {
 		_ = os.Remove(tmpPath)
 		return FileInfo{}, errors.New("허브 연결이 종료되었습니다")
 	}
@@ -384,7 +419,7 @@ func (h *hub) storeLocalFile(path, target string) (FileInfo, error) {
 	return h.storeFileFromReader("local", filepath.Base(path), target, size, f)
 }
 
-func uploadFileClient(cred Credentials, localPath, target string) (FileInfo, error) {
+func uploadFileClient(ctx context.Context, cred Credentials, localPath, target string) (FileInfo, error) {
 	f, size, err := openForSending(localPath)
 	if err != nil {
 		return FileInfo{}, err
@@ -394,11 +429,12 @@ func uploadFileClient(cred Credentials, localPath, target string) (FileInfo, err
 	if err != nil {
 		return FileInfo{}, err
 	}
-	conn, err := dialPinned(addr, cred.Pin)
+	conn, err := dialPinned(ctx, addr, cred.Pin)
 	if err != nil {
 		return FileInfo{}, err
 	}
 	defer conn.Close()
+	defer closeOnCancel(ctx, conn)()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	req := Request{
 		Op:     "putFile",
@@ -438,7 +474,7 @@ func uploadFileClient(cred Credentials, localPath, target string) (FileInfo, err
 	return *res.File, nil
 }
 
-func downloadFileToDir(h *hub, cred Credentials, itemID, destDir string) (string, FileInfo, error) {
+func downloadFileToDir(ctx context.Context, h *hub, cred Credentials, itemID, destDir string) (string, FileInfo, error) {
 	if h != nil {
 		sf, err := h.lookupFile("local", itemID)
 		if err != nil {
@@ -456,11 +492,12 @@ func downloadFileToDir(h *hub, cred Credentials, itemID, destDir string) (string
 	if err != nil {
 		return "", FileInfo{}, err
 	}
-	conn, err := dialPinned(addr, cred.Pin)
+	conn, err := dialPinned(ctx, addr, cred.Pin)
 	if err != nil {
 		return "", FileInfo{}, err
 	}
 	defer conn.Close()
+	defer closeOnCancel(ctx, conn)()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	req := Request{
 		Op:     "getFile",
@@ -486,14 +523,9 @@ func downloadFileToDir(h *hub, cred Credentials, itemID, destDir string) (string
 	return saved, *res.File, err
 }
 
-func dialPinned(addr, pin string) (*tls.Conn, error) {
+func dialPinned(ctx context.Context, addr, pin string) (net.Conn, error) {
 	if len(pin) != 52 {
 		return nil, errPin
 	}
-	opt := &tls.Config{
-		MinVersion:         tls.VersionTLS13,
-		InsecureSkipVerify: true,
-		VerifyConnection:   verifyPin(pin, nil),
-	}
-	return tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp4", addr, opt)
+	return dial(ctx, addr, pin, nil)
 }

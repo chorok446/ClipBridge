@@ -17,6 +17,20 @@ internal object Transfer {
     private val KEY_PATTERN = Regex("[A-Z2-7]{16}[0-9]{6}")
     private val TRIM_PUNCT = charArrayOf('.', ',', ';', ')', '\'', '>', '"', ']', '(', '<', '[')
 
+    /** Network calls of the current hub connection. Replaced when it is deleted. */
+    @Volatile
+    private var calls = Wire.Calls()
+
+    /** Deletes the connection and stops everything still being sent over it. */
+    fun disconnect(c: Context) {
+        val old = calls
+        calls = Wire.Calls()
+        settings(c).edit().clear().apply()
+        old.cancel()
+    }
+
+    private fun disconnected() = tr("연결을 삭제해 중단했습니다.", "Stopped because the connection was deleted.")
+
     fun settings(c: Context): SharedPreferences =
         c.getSharedPreferences("peer", Context.MODE_PRIVATE)
 
@@ -71,6 +85,7 @@ internal object Transfer {
         val address = host(a)
         val pin = pref.getString("pin", "") ?: ""
         val token = pref.getString("token", "") ?: ""
+        val calls = calls
         if (address.isEmpty() || pin.isEmpty() || token.isEmpty()) {
             cb.done(false, emptyList(), emptyList(), tr("허브 연결 정보를 확인하세요.", "Check the hub connection."))
             return
@@ -81,7 +96,7 @@ internal object Transfer {
                     .put("op", if (clear) "clearHistory" else "history")
                     .put("token", token)
                     .put("device", deviceName()).put("lang", tr("ko", "en"))
-                val r = Wire.exchange(address, 48321, pin, false, req.toString())
+                val r = Wire.exchange(address, 48321, pin, false, req.toString(), calls = calls)
                 val reply = JSONObject(r.response)
                 if (reply.has("error")) {
                     val err = reply.getString("error")
@@ -114,13 +129,13 @@ internal object Transfer {
                     }
                 }
                 a.runOnUiThread {
-                    if (!a.isFinishing && !a.isDestroyed) {
+                    if (!a.isFinishing && !a.isDestroyed && !calls.stopped) {
                         cb.done(true, list, devs, if (clear) tr("최근 공유 기록을 비웠습니다.", "Recent items cleared.") else "")
                     }
                 }
             } catch (_: Exception) {
                 a.runOnUiThread {
-                    if (!a.isFinishing && !a.isDestroyed) {
+                    if (!a.isFinishing && !a.isDestroyed && !calls.stopped) {
                         cb.done(false, emptyList(), emptyList(), "") // Empty: the hub did not answer.
                     }
                 }
@@ -133,17 +148,18 @@ internal object Transfer {
         val address = host(a)
         val pin = pref.getString("pin", "") ?: ""
         val token = pref.getString("token", "") ?: ""
+        val calls = calls
         IO.execute {
             var sent = 0
             try {
                 for (uri in uris) {
                     a.runOnUiThread { progress(tr("파일 전송 중… (${sent + 1}/${uris.size})", "Sending files… (${sent + 1}/${uris.size})")) }
-                    ClipFile.send(a, address, pin, token, uri, target)
+                    ClipFile.send(a, address, pin, token, uri, target, calls)
                     sent++
                 }
                 a.runOnUiThread { cb.done(true, tr("파일 ${uris.size}개를 보냈습니다. 허브에서 10분간 받을 수 있어요.", "Sent ${uris.size} file${if (uris.size == 1) "" else "s"}. Available on the hub for 10 minutes.")) }
             } catch (e: Exception) {
-                val reason = if (e is ClipFile.Rejected) e.message else tr("네트워크와 허브를 확인하세요.", "Check the network and hub.")
+                val reason = if (calls.stopped) disconnected() else if (e is ClipFile.Rejected) e.message else tr("네트워크와 허브를 확인하세요.", "Check the network and hub.")
                 a.runOnUiThread { cb.done(false, tr("${uris.size}개 중 ${sent}개 전송 · $reason", "Sent $sent of ${uris.size} · $reason")) }
             }
         }
@@ -154,12 +170,13 @@ internal object Transfer {
         val address = host(a)
         val pin = pref.getString("pin", "") ?: ""
         val token = pref.getString("token", "") ?: ""
+        val calls = calls
         IO.execute {
             try {
-                val name = ClipFile.receive(a, address, pin, token, itemId)
+                val name = ClipFile.receive(a, address, pin, token, itemId, calls)
                 a.runOnUiThread { cb.done(true, tr("저장 완료 · 다운로드/ClipBridge/$name", "Saved · Download/ClipBridge/$name")) }
             } catch (e: Exception) {
-                val reason = if (e is ClipFile.Rejected) e.message else tr("저장 공간과 허브 연결을 확인하세요.", "Check your storage and the hub connection.")
+                val reason = if (calls.stopped) disconnected() else if (e is ClipFile.Rejected) e.message else tr("저장 공간과 허브 연결을 확인하세요.", "Check your storage and the hub connection.")
                 a.runOnUiThread { cb.done(false, tr("파일 받기 실패 · $reason", "Couldn't receive the file · $reason")) }
             }
         }
@@ -170,6 +187,7 @@ internal object Transfer {
         val address = host(a)
         val pin = pref.getString("pin", "") ?: ""
         val token = pref.getString("token", "") ?: ""
+        val calls = calls
         if (address.isEmpty() || pin.isEmpty() || token.isEmpty()) {
             cb.done(false, tr("먼저 허브에 연결하세요.", "Connect to a hub first."))
             return
@@ -196,7 +214,7 @@ internal object Transfer {
                     .put("device", deviceName()).put("lang", tr("ko", "en"))
                     .put("text", url)
                 if (target.isNotEmpty()) req.put("target", target)
-                val r = Wire.exchange(address, 48321, pin, false, req.toString())
+                val r = Wire.exchange(address, 48321, pin, false, req.toString(), calls = calls)
                 val reply = JSONObject(r.response)
                 if (reply.has("error")) {
                     val err = reply.getString("error")
@@ -266,6 +284,7 @@ internal object Transfer {
         val payload = text
         val pin = if (pairing) key.substring(0, 16) else (pref.getString("pin", "") ?: "")
         val token = pref.getString("token", "") ?: ""
+        val calls = calls
         IO.execute {
             try {
                 if (image != null) {
@@ -275,8 +294,7 @@ internal object Transfer {
                         a.runOnUiThread { cb.done(false, ClipImage.unavailable()) }
                         return@execute
                     }
-                    if (token != (pref.getString("token", "") ?: "")) return@execute
-                    val res = upload(address, pin, token, Wire.Calls(), data)
+                    val res = upload(address, pin, token, calls, data)
                     val ok = res.has("id")
                     a.runOnUiThread {
                         cb.done(ok, if (ok) tr("이미지를 보냈습니다.", "Image sent.") else tr("전송 실패 · Mac 허브를 업데이트하세요.", "Couldn't send · Update the Mac hub."))
@@ -290,7 +308,7 @@ internal object Transfer {
                     req.put("images", true)
                     if (!itemId.isNullOrEmpty()) req.put("itemId", itemId)
                 }
-                val r = Wire.exchange(address, 48321, pin, pairing, req.toString())
+                val r = Wire.exchange(address, 48321, pin, pairing, req.toString(), calls = calls)
                 val reply = JSONObject(r.response)
                 if (reply.has("error")) {
                     val msg = reply.getString("error")
@@ -330,7 +348,9 @@ internal object Transfer {
                     cb.done(true, doneMsg)
                 }
             } catch (e: Exception) {
-                val message = if (e is SSLHandshakeException) {
+                val message = if (calls.stopped) {
+                    disconnected()
+                } else if (e is SSLHandshakeException) {
                     tr("허브 인증 실패 · IP와 코드를 확인하세요.", "Couldn't verify the hub · Check the IP address and code.")
                 } else {
                     tr("연결 실패 · 허브 IP, Wi-Fi 또는 VPN을 확인하세요.", "Couldn't connect · Check the hub IP address, Wi-Fi or VPN.")

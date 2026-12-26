@@ -1,14 +1,15 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -28,7 +29,7 @@ type Command struct {
 type Event struct {
 	Image   []byte        `json:"image,omitempty"`
 	History []HistoryItem `json:"history,omitempty"`
-	Devices []DeviceInfo  `json:"devices,omitempty"`
+	Devices []DeviceInfo  `json:"devices"` // null leaves the known devices unchanged
 	Kind    string        `json:"kind"`
 	Value   string        `json:"value"`
 	Host    string        `json:"host"`
@@ -46,6 +47,7 @@ const (
 )
 
 func receives(mode int) bool { return mode == shareReceive || mode == shareBoth }
+func sends(mode int) bool    { return mode == shareBoth || mode == shareSend }
 
 type prefs struct {
 	Mode    string
@@ -72,18 +74,51 @@ func hosts() string {
 }
 
 type Desktop struct {
-	dir        string
-	downloads  string
-	config     prefs
-	hub        *hub
-	generation atomic.Uint64
-	auto       bool
-	watching   bool
-	actions    chan Command
-	emit       func(Event)
-	writes     sync.Mutex
-	sending    sync.Mutex
-	updating   sync.Mutex
+	dir       string
+	downloads string
+	config    prefs
+	hub       *hub
+	auto      bool // Automatic sending is on.
+	watching  bool
+	unwatch   context.CancelFunc
+	emit      func(Event)
+	writes    sync.Mutex
+	sending   sync.Mutex
+	receiving sync.Mutex
+	updating  sync.Mutex
+
+	mu     sync.Mutex // Guards the fields below, which Do uses from any goroutine.
+	queue  []Command
+	wake   chan struct{}
+	link   context.Context // Everything that talks to the current hub ends with it.
+	unlink context.CancelFunc
+}
+
+// connection returns the context of the current hub connection.
+func (d *Desktop) connection() context.Context {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.link == nil {
+		d.link, d.unlink = context.WithCancel(context.Background())
+	}
+	return d.link
+}
+
+// disconnect ends all transfers at once. The link stays cancelled until forget, so
+// that a command already running can't start another one.
+func (d *Desktop) disconnect() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.unlink != nil {
+		d.unlink()
+	}
+}
+
+func (d *Desktop) forget() {
+	d.disconnect()
+	d.mu.Lock()
+	d.link, d.unlink = nil, nil
+	d.mu.Unlock()
 }
 
 func (d *Desktop) resolveDownloads() (string, error) {
@@ -103,7 +138,12 @@ func (d *Desktop) event(e Event) {
 }
 
 func (d *Desktop) status(s string) { d.event(Event{Kind: "status", Value: s}) }
-func (d *Desktop) failure(err error) {
+
+// failure reports err unless it only reflects that ctx was cancelled on purpose.
+func (d *Desktop) failure(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
 	var netErr net.Error
 	if errors.Is(err, errPin) {
 		d.status(T(errPin.Error()))
@@ -124,8 +164,8 @@ func (d *Desktop) show() {
 }
 
 // Takes the connection explicitly: background goroutines must not read d.config.
-func (d *Desktop) emitHistory(h *hub, cred Credentials) {
-	if res, err := perform(h, cred, Request{Op: "history"}); err == nil {
+func (d *Desktop) emitHistory(ctx context.Context, h *hub, cred Credentials) {
+	if res, err := perform(ctx, h, cred, Request{Op: "history"}); err == nil && ctx.Err() == nil {
 		list := res.History
 		if list == nil {
 			list = []HistoryItem{}
@@ -142,37 +182,53 @@ func (d *Desktop) emitHistory(h *hub, cred Credentials) {
 }
 
 // Runs outside the action queue so a large upload never delays clipboard sharing.
-func (d *Desktop) sendFile(h *hub, cred Credentials, path, target string) {
+func (d *Desktop) sendFile(ctx context.Context, h *hub, cred Credentials, path, target string) {
 	d.sending.Lock()
 	defer d.sending.Unlock()
+	if ctx.Err() != nil { // Disconnected while waiting.
+		return
+	}
 	d.status(T("파일 전송 중 · ") + filepath.Base(path))
 	var info FileInfo
 	var err error
 	if h != nil {
 		info, err = h.storeLocalFile(path, target)
 	} else {
-		info, err = uploadFileClient(cred, path, target)
+		info, err = uploadFileClient(ctx, cred, path, target)
 	}
 	if err != nil {
-		d.failure(err)
+		d.failure(ctx, err)
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	d.status(fmt.Sprintf(T("파일 전송 완료 · %s (%s)"), info.Name, humanBytes(info.Size)))
-	d.emitHistory(h, cred)
+	d.emitHistory(ctx, h, cred)
 }
 
-func (d *Desktop) receiveFile(h *hub, cred Credentials, id string) {
+// Files are fetched one at a time beside the watch loop, so that a large one never
+// holds up the clipboard.
+func (d *Desktop) autoReceiveFile(ctx context.Context, h *hub, cred Credentials, id string) {
+	d.receiving.Lock()
+	defer d.receiving.Unlock()
+	if ctx.Err() == nil {
+		d.receiveFile(ctx, h, cred, id)
+	}
+}
+
+func (d *Desktop) receiveFile(ctx context.Context, h *hub, cred Credentials, id string) {
 	dir, err := d.resolveDownloads()
 	if err != nil {
-		d.failure(err)
+		d.failure(ctx, err)
 		return
 	}
-	saved, _, err := downloadFileToDir(h, cred, id, dir)
+	cleanPartials(dir)
+	saved, _, err := downloadFileToDir(ctx, h, cred, id, dir)
 	if err != nil {
-		d.failure(err)
+		d.failure(ctx, err)
 		return
 	}
-	markReceived(saved)
 	d.event(Event{Kind: "fileSaved", Value: saved})
 	d.status(T("파일 저장 완료 · ") + filepath.Base(saved))
 }
@@ -180,14 +236,19 @@ func (d *Desktop) receiveFile(h *hub, cred Credentials, id string) {
 // The hub connection is watched in every mode so that its state and the history
 // stay current. Content is applied only while automatic receiving is on.
 func (d *Desktop) startWatch() {
-	g := d.generation.Add(1)
+	if d.unwatch != nil {
+		d.unwatch()
+	}
+	ctx, cancel := context.WithCancel(d.connection())
+	d.unwatch = cancel
 	d.watching = true
-	d.auto = d.config.Sharing > shareManual
-	go d.watch(d.hub, d.config.Cred, g, receives(d.config.Sharing))
+	d.auto = sends(d.config.Sharing)
+	go d.watch(ctx, d.hub, d.config.Cred, receives(d.config.Sharing))
 }
 
 func (d *Desktop) handle(c Command) {
 	path := filepath.Join(d.dir, "desktop.json")
+	ctx := d.connection()
 	switch c.Op {
 	case "init":
 		var p prefs
@@ -245,16 +306,17 @@ func (d *Desktop) handle(c Command) {
 		if d.hub == nil {
 			return
 		}
-		if d.hub.revoke() != nil {
+		err := d.hub.revoke()
+		d.event(Event{Kind: "paired"})
+		d.event(Event{Kind: "history", History: []HistoryItem{}, Devices: []DeviceInfo{}})
+		if err != nil {
 			d.status(T("연결 해제 저장 실패"))
 			return
 		}
-		d.event(Event{Kind: "paired"})
-		d.event(Event{Kind: "history", History: []HistoryItem{}})
 		d.status(T("모든 기기 연결을 해제했습니다"))
 	case "reset":
 		d.auto, d.watching = false, false
-		d.generation.Add(1)
+		d.forget()
 		if d.hub != nil {
 			d.hub.stop()
 			d.hub = nil
@@ -272,9 +334,9 @@ func (d *Desktop) handle(c Command) {
 			return
 		}
 		d.status(T("허브 확인 중…"))
-		cred, err := pair(strings.TrimSpace(c.Host), c.Code)
+		cred, err := pair(ctx, strings.TrimSpace(c.Host), c.Code)
 		if err != nil {
-			d.failure(err)
+			d.failure(ctx, err)
 			return
 		}
 		next := prefs{Mode: "client", Cred: cred}
@@ -299,10 +361,14 @@ func (d *Desktop) handle(c Command) {
 		}
 		restart := !d.watching || receives(sharing) != receives(d.config.Sharing)
 		d.config.Sharing = sharing
-		_ = save(path, d.config)
-		d.auto = sharing > shareManual
+		saveErr := save(path, d.config)
+		d.auto = sends(sharing)
 		if restart {
 			d.startWatch()
+		}
+		if saveErr != nil {
+			d.status(T("자동 공유 설정을 저장하지 못했습니다. 앱을 다시 실행하면 이전 설정으로 돌아갑니다"))
+			return
 		}
 		d.status(T([]string{"자동 공유 꺼짐", "자동 받기 켜짐", "자동 보내기와 받기 켜짐", "자동 보내기 켜짐"}[sharing]))
 	case "putFile":
@@ -314,25 +380,25 @@ func (d *Desktop) handle(c Command) {
 			return
 		}
 		h, cred := d.hub, d.config.Cred
-		go d.sendFile(h, cred, c.Path, c.Target)
+		go d.sendFile(ctx, h, cred, c.Path, c.Target)
 	case "getFile":
 		if d.config.Mode == "" {
 			d.status(T("먼저 허브를 설정하세요"))
 			return
 		}
 		h, cred := d.hub, d.config.Cred
-		go d.receiveFile(h, cred, c.ItemID)
+		go d.receiveFile(ctx, h, cred, c.ItemID)
 	case "openLink":
 		if d.config.Mode == "" {
 			d.status(T("먼저 허브를 설정하세요"))
 			return
 		}
-		if _, err := perform(d.hub, d.config.Cred, Request{Op: "openLink", Text: c.Text, Target: c.Target}); err != nil {
-			d.failure(err)
+		if _, err := perform(ctx, d.hub, d.config.Cred, Request{Op: "openLink", Text: c.Text, Target: c.Target}); err != nil {
+			d.failure(ctx, err)
 			return
 		}
 		d.status(T("원격 기기 브라우저로 링크를 보냈습니다"))
-		d.emitHistory(d.hub, d.config.Cred)
+		d.emitHistory(ctx, d.hub, d.config.Cred)
 	case "checkUpdate":
 		go d.checkUpdate(false)
 	case "installUpdate":
@@ -341,13 +407,13 @@ func (d *Desktop) handle(c Command) {
 		if d.config.Mode == "" {
 			return
 		}
-		d.emitHistory(d.hub, d.config.Cred)
+		d.emitHistory(ctx, d.hub, d.config.Cred)
 	case "clearHistory":
 		if d.config.Mode == "" {
 			return
 		}
-		if _, err := perform(d.hub, d.config.Cred, Request{Op: "clearHistory"}); err != nil {
-			d.failure(err)
+		if _, err := perform(ctx, d.hub, d.config.Cred, Request{Op: "clearHistory"}); err != nil {
+			d.failure(ctx, err)
 			return
 		}
 		d.event(Event{Kind: "history", History: []HistoryItem{}})
@@ -378,9 +444,9 @@ func (d *Desktop) handle(c Command) {
 			req.Image = c.Image
 			req.Size = len(c.Image)
 		}
-		res, err := perform(d.hub, d.config.Cred, req)
+		res, err := perform(ctx, d.hub, d.config.Cred, req)
 		if err != nil {
-			d.failure(err)
+			d.failure(ctx, err)
 			return
 		}
 		switch c.Op {
@@ -388,36 +454,39 @@ func (d *Desktop) handle(c Command) {
 			d.event(Event{Kind: "clip", Value: res.Text, Image: res.Image})
 		case "put":
 			d.status(T("공유 완료 · 2분간 수신 가능"))
-			d.emitHistory(d.hub, d.config.Cred)
+			d.emitHistory(ctx, d.hub, d.config.Cred)
 		case "putImage":
 			d.status(T("이미지 공유 완료 · 2분간 수신 가능"))
-			d.emitHistory(d.hub, d.config.Cred)
+			d.emitHistory(ctx, d.hub, d.config.Cred)
 		case "check":
 			d.status(T("허브 연결됨"))
-			d.emitHistory(d.hub, d.config.Cred)
+			d.emitHistory(ctx, d.hub, d.config.Cred)
 		}
 	}
 }
 
-func (d *Desktop) watch(h *hub, cred Credentials, g uint64, receive bool) {
+func (d *Desktop) watch(ctx context.Context, h *hub, cred Credentials, receive bool) {
 	after, lost := "", false
-	for d.generation.Load() == g {
-		out, err := perform(h, cred, Request{Op: "watch", After: after, Images: receive})
-		if d.generation.Load() != g {
+	for ctx.Err() == nil {
+		out, err := perform(ctx, h, cred, Request{Op: "watch", After: after, Images: receive})
+		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
 			if !lost {
 				d.event(Event{Kind: "link", Value: "lost"})
-				d.failure(err)
+				d.failure(ctx, err)
 			}
 			lost = true // Keep after: the hub still holds what was shared meanwhile.
-			time.Sleep(4 * time.Second)
+			select {
+			case <-ctx.Done():
+			case <-time.After(4 * time.Second):
+			}
 			continue
 		}
 		if after == "" || lost {
 			d.event(Event{Kind: "link", Value: "connected"})
-			d.emitHistory(h, cred)
+			d.emitHistory(ctx, h, cred)
 		}
 		lost = false
 		changed := after != "" && after != out.ID
@@ -426,14 +495,14 @@ func (d *Desktop) watch(h *hub, cred Credentials, g uint64, receive bool) {
 			case out.OpenURL != "" && isHTTPURL(out.OpenURL):
 				d.event(Event{Kind: "openLink", Value: out.OpenURL, From: out.From})
 			case out.File != nil:
-				d.receiveFile(h, cred, out.File.ID)
+				go d.autoReceiveFile(ctx, h, cred, out.File.ID)
 			case validText(out.Text) || len(out.Image) > 0:
 				d.event(Event{Kind: "autoClip", Value: out.Text, Image: out.Image, From: out.From})
 			}
 		}
 		after = out.ID
 		if changed {
-			d.emitHistory(h, cred)
+			d.emitHistory(ctx, h, cred)
 		}
 	}
 }
@@ -443,24 +512,85 @@ func NewDesktop(emit func(Event)) *Desktop {
 	if err != nil {
 		panic("사용자 설정 폴더를 열 수 없습니다")
 	}
-	d := &Desktop{dir: filepath.Join(dir, "ClipBridge"), actions: make(chan Command, 16), emit: emit}
+	d := &Desktop{dir: filepath.Join(dir, "ClipBridge"), wake: make(chan struct{}, 1), emit: emit}
 	go func() {
-		for c := range d.actions {
-			d.handle(c)
+		for {
+			d.handle(d.next())
 		}
 	}()
 	go d.watchUpdates()
 	return d
 }
 
+// Do queues a command without blocking. Only content that piles up behind a slow hub
+// is refused; a change of connection or settings always takes effect.
 func (d *Desktop) Do(c Command) {
-	select {
-	case d.actions <- c:
-	default:
-		if c.Op == "putFile" { // Never drop part of a multi-file selection.
-			go func() { d.actions <- c }()
-			return
-		}
+	if c.Op == "reset" {
+		d.disconnect() // Don't wait for the command that is running now.
+	}
+	if !d.enqueue(c) {
 		d.status(T("처리 지연으로 요청을 건너뛰었습니다"))
+	}
+}
+
+const maxQueuedContent = 16
+
+func isContent(op string) bool {
+	switch op {
+	case "put", "putImage", "get", "check", "openLink":
+		return true
+	}
+	return false
+}
+
+func (d *Desktop) enqueue(c Command) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch {
+	case c.Op == "reset": // What waits for the old hub must not reach it, or the next one.
+		d.queue = slices.DeleteFunc(d.queue, func(q Command) bool {
+			switch q.Op {
+			case "init", "hub", "pair", "revoke", "checkUpdate", "installUpdate":
+				return false
+			}
+			return true
+		})
+	case c.Op == "auto" && !sends(c.Sharing):
+		d.queue = slices.DeleteFunc(d.queue, func(q Command) bool { return q.Auto && isContent(q.Op) })
+	case c.Op == "history":
+		if slices.ContainsFunc(d.queue, func(q Command) bool { return q.Op == "history" }) {
+			return true
+		}
+	case isContent(c.Op):
+		waiting := 0
+		for _, q := range d.queue {
+			if isContent(q.Op) {
+				waiting++
+			}
+		}
+		if waiting >= maxQueuedContent {
+			return false
+		}
+	}
+	d.queue = append(d.queue, c)
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// next waits for a command. Only one goroutine may call it.
+func (d *Desktop) next() Command {
+	for {
+		d.mu.Lock()
+		if len(d.queue) > 0 {
+			c := d.queue[0]
+			d.queue = slices.Delete(d.queue, 0, 1)
+			d.mu.Unlock()
+			return c
+		}
+		d.mu.Unlock()
+		<-d.wake
 	}
 }

@@ -558,10 +558,11 @@ class MainActivity : Activity() {
             .setNegativeButton(tr("취소", "Cancel"), null)
             .setPositiveButton(tr("삭제", "Disconnect")) { _, _ ->
                 ClipboardService.setMode(this, AutoPolicy.OFF)
-                Transfer.settings(this).edit().clear().apply()
+                Transfer.disconnect(this)
                 intent.data = null
                 history = emptyList()
                 devices = emptyList()
+                targetId = ""
                 online = null
                 statusText = ""
                 open(Page.HOME)
