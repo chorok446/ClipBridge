@@ -32,6 +32,7 @@ const (
 type DeviceInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Seen int64  `json:"seen,omitempty"` // Last contact since the hub started. Only shown on the hub.
 }
 
 type FileInfo struct {
