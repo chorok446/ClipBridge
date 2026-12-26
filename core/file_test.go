@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -68,7 +69,7 @@ func TestUniversalDropStreamingAndTargeting(t *testing.T) {
 	// Upload a 1.5 MiB binary file over TLS streaming (putFile) targeted at Windows PC.
 	payload := bytes.Repeat([]byte("ClipBridge-Drop-2026!"), 75000)
 
-	conn, err := dialPinned(addr, sender.Pin)
+	conn, err := dialPinned(context.Background(), addr, sender.Pin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestUniversalDropStreamingAndTargeting(t *testing.T) {
 		t.Fatalf("receiver missed targeted file event: %+v", rxOut)
 	}
 
-	dlConn, err := dialPinned(addr, receiver.Pin)
+	dlConn, err := dialPinned(context.Background(), addr, receiver.Pin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +184,7 @@ func TestDesktopSendsEveryFile(t *testing.T) {
 	h, _ := testHub(t)
 	var mu sync.Mutex
 	done := 0
-	d := &Desktop{dir: t.TempDir(), hub: h, config: prefs{Mode: "hub"}, actions: make(chan Command, 2)}
+	d := &Desktop{dir: t.TempDir(), hub: h, config: prefs{Mode: "hub"}, wake: make(chan struct{}, 1)}
 	d.emit = func(e Event) {
 		if strings.HasPrefix(e.Value, "파일 전송 완료") {
 			mu.Lock()
@@ -199,8 +200,8 @@ func TestDesktopSendsEveryFile(t *testing.T) {
 		d.Do(Command{Op: "putFile", Path: src})
 	}
 	go func() {
-		for c := range d.actions {
-			d.handle(c)
+		for {
+			d.handle(d.next())
 		}
 	}()
 	for limit := time.Now().Add(5 * time.Second); time.Now().Before(limit); time.Sleep(10 * time.Millisecond) {
