@@ -103,6 +103,8 @@ func loadIdentity(path string) (identity, *tls.Config, error) {
 	return id, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{id.Certificate}, PrivateKey: key}}}, nil
 }
 
+var errUnknownDevice = errors.New("이미 해제된 기기입니다")
+
 type historyEntry struct {
 	meta    HistoryItem
 	author  string
@@ -145,6 +147,9 @@ type hub struct {
 	seq                    uint64 // Counts revisions; see wake.
 	expires                *time.Timer
 	onPair                 func(int)
+	transfers              map[net.Conn]string // Clients by file or image connection.
+	lastSeen               map[string]time.Time
+	former                 map[string]string // Names of removed devices, for their history items.
 }
 
 func startHub(path, bind string, onPair func(int)) (*hub, error) {
@@ -157,7 +162,8 @@ func startHub(path, bind string, onPair func(int)) (*hub, error) {
 		return nil, err
 	}
 	_ = os.RemoveAll(spoolPath(path))
-	h := &hub{uploads: make(chan struct{}, 2), id: id, path: path, listener: ln, changed: make(chan struct{}), epoch: secret()[:39], onPair: onPair}
+	h := &hub{uploads: make(chan struct{}, 2), id: id, path: path, listener: ln, changed: make(chan struct{}), epoch: secret()[:39], onPair: onPair,
+		transfers: map[net.Conn]string{}, lastSeen: map[string]time.Time{}, former: map[string]string{}}
 	h.wake()
 	go h.serve()
 	return h, nil
@@ -209,6 +215,10 @@ func (h *hub) serve() {
 				return
 			}
 			c.SetDeadline(time.Now().Add(watchTime + 5*time.Second))
+			switch req.Op {
+			case "getFile", "putFile", "putImage":
+				defer h.track(c, digest([]byte(req.Token)))()
+			}
 			if req.Op == "getFile" {
 				h.serveFile(c, req)
 				return
@@ -269,6 +279,9 @@ func (h *hub) revoke() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.code = ""
+	for client := range h.id.Clients {
+		h.drop(client)
+	}
 	h.id.Clients = map[string]bool{}
 	h.id.Names = map[string]string{}
 	h.history = nil
@@ -276,6 +289,49 @@ func (h *hub) revoke() error {
 	h.clearFiles()
 	h.clear()
 	return save(h.path, h.id)
+}
+
+// track registers a transfer so that removing its device can interrupt it. Register
+// before checking the token: a removal in between then either closes or refuses it.
+func (h *hub) track(c net.Conn, client string) (done func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.transfers[c] = client
+	if h.id.Clients[client] {
+		h.lastSeen[client] = time.Now()
+	}
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(h.transfers, c)
+	}
+}
+
+// drop ends the access of one client. Called under h.mu.
+func (h *hub) drop(client string) {
+	h.former[client] = h.nameOf(client)
+	delete(h.id.Clients, client)
+	delete(h.id.Names, client)
+	delete(h.lastSeen, client)
+	for c, owner := range h.transfers {
+		if owner == client {
+			c.Close()
+		}
+	}
+}
+
+// remove ends the access of one device and leaves the others, and what they share, alone.
+func (h *hub) remove(id string) (name string, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for client := range h.id.Clients {
+		if publicDeviceID(client) == id {
+			h.drop(client)
+			h.wake() // Its waiting request ends now, and the others learn about it.
+			return h.former[client], save(h.path, h.id)
+		}
+	}
+	return "", errUnknownDevice
 }
 
 // wake starts a new revision. Revisions are opaque to clients but ordered for the hub,
@@ -383,6 +439,9 @@ func (h *hub) nameOf(author string) string {
 	if name := h.id.Names[author]; name != "" {
 		return name
 	}
+	if name := h.former[author]; name != "" {
+		return name
+	}
 	return T("기기 ") + publicDeviceID(author)[:4]
 }
 
@@ -396,7 +455,11 @@ func (h *hub) devicesFor(caller string) []DeviceInfo {
 			continue
 		}
 		id := publicDeviceID(client)
-		out = append(out, DeviceInfo{ID: id, Name: h.nameOf(client)})
+		info := DeviceInfo{ID: id, Name: h.nameOf(client)}
+		if at, ok := h.lastSeen[client]; ok && caller == "local" {
+			info.Seen = at.Unix()
+		}
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
@@ -576,6 +639,9 @@ func (h *hub) handle(r Request, local bool) Reply {
 	} else if name := cleanDeviceName(r.Device); name != "" && h.id.Names[sender] != name {
 		h.id.Names[sender] = name
 		_ = save(h.path, h.id)
+	}
+	if !local {
+		h.lastSeen[sender] = time.Now()
 	}
 	switch r.Op {
 	case "devices":

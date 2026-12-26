@@ -314,6 +314,21 @@ func (d *Desktop) handle(c Command) {
 			return
 		}
 		d.status(T("모든 기기 연결을 해제했습니다"))
+	case "removeDevice":
+		if d.hub == nil {
+			return
+		}
+		name, err := d.hub.remove(c.Target)
+		d.event(Event{Kind: "count", Count: d.hub.count()})
+		d.emitHistory(ctx, d.hub, d.config.Cred)
+		switch {
+		case errors.Is(err, errUnknownDevice):
+			d.status(T(err.Error()))
+		case err != nil:
+			d.status(T("연결을 해제했지만 저장하지 못했습니다. 앱을 다시 실행하면 이 기기가 다시 연결될 수 있습니다"))
+		default:
+			d.status(fmt.Sprintf(T("%s 연결을 해제했습니다"), name))
+		}
 	case "reset":
 		d.auto, d.watching = false, false
 		d.forget()
@@ -550,7 +565,7 @@ func (d *Desktop) enqueue(c Command) bool {
 	case c.Op == "reset": // What waits for the old hub must not reach it, or the next one.
 		d.queue = slices.DeleteFunc(d.queue, func(q Command) bool {
 			switch q.Op {
-			case "init", "hub", "pair", "revoke", "checkUpdate", "installUpdate":
+			case "init", "hub", "pair", "revoke", "removeDevice", "checkUpdate", "installUpdate":
 				return false
 			}
 			return true

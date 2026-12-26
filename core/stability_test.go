@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,5 +255,91 @@ func TestUnfinishedDownloadHasNoFinalName(t *testing.T) {
 	left, _ := os.ReadDir(dir)
 	if len(left) != 2 || left[0].Name() != filepath.Base(fresh) || left[1].Name() != "report.pdf" {
 		t.Fatalf("left behind: %v", left)
+	}
+}
+
+func TestRemoveOneDevice(t *testing.T) {
+	h, addr := testHub(t)
+	lost, kept := connect(t, h, addr), connect(t, h, addr)
+	lost.send(t, Request{Op: "put", Text: "from the old phone", Device: "Old phone"})
+	kept.send(t, Request{Op: "devices", Device: "Laptop"})
+	lostID := publicDeviceID(digest([]byte(lost.Token)))
+	for _, dev := range h.handle(Request{Op: "devices"}, true).Devices {
+		if dev.Seen == 0 {
+			t.Fatalf("hub does not know when %s was seen", dev.Name)
+		}
+	}
+	for _, dev := range kept.send(t, Request{Op: "devices"}).Devices {
+		if dev.Seen != 0 {
+			t.Fatal("activity shown to other devices")
+		}
+	}
+
+	// It waits for changes and downloads a large file that it does not read.
+	big := bytes.Repeat([]byte("x"), 32<<20)
+	info, err := h.storeFileFromReader("local", "big.bin", "", len(big), bytes.NewReader(big))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := dialPinned(context.Background(), addr, lost.Pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var head Reply
+	if writePacket(conn, Request{Op: "getFile", Token: lost.Token, ItemID: info.ID}) != nil || readPacket(conn, &head) != nil || head.Size != len(big) {
+		t.Fatalf("download: %+v", head)
+	}
+	waiting := make(chan error, 1)
+	rev := lost.send(t, Request{Op: "watch"}).ID
+	go func() {
+		_, _, err := exchange(addr, lost.Pin, Request{Op: "watch", Token: lost.Token, After: rev})
+		waiting <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+
+	d, wait := testDesktop(t, h)
+	d.handle(Command{Op: "removeDevice", Target: lostID})
+	if e := wait(func(e Event) bool { return e.Kind == "count" }); e.Count != 1 {
+		t.Fatalf("count: %d", e.Count)
+	}
+	if e := wait(func(e Event) bool { return e.Kind == "history" }); len(e.Devices) != 1 || e.Devices[0].Name != "Laptop" {
+		t.Fatalf("devices: %+v", e.Devices)
+	}
+	wait(func(e Event) bool { return e.Value == "Old phone 연결을 해제했습니다" })
+	select {
+	case err := <-waiting:
+		if err == nil {
+			t.Fatal("removed device still receives changes")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("removed device is still connected")
+	}
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := io.Copy(io.Discard, conn); err == nil && n == int64(len(big)) {
+		t.Fatal("download finished after removal")
+	}
+	if _, _, err := exchange(addr, lost.Pin, Request{Op: "get", Token: lost.Token}); err == nil {
+		t.Fatal("removed device has access")
+	}
+
+	list := kept.send(t, Request{Op: "history"}).History
+	if len(list) != 2 || list[1].From != "Old phone" {
+		t.Fatalf("history of the others changed: %+v", list)
+	}
+	d.handle(Command{Op: "removeDevice", Target: lostID})
+	wait(func(e Event) bool { return e.Value == "이미 해제된 기기입니다" })
+	if _, _, err := exchange(addr, kept.Pin, Request{Op: "removeDevice", Token: kept.Token, Target: "hub"}); err == nil {
+		t.Fatal("a client can remove devices")
+	}
+
+	h.stop()
+	next, err := startHub(h.path, "127.0.0.1:0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.stop()
+	if next.count() != 1 {
+		t.Fatal("removal not saved")
 	}
 }
