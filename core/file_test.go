@@ -249,11 +249,11 @@ func FuzzSanitizeFileName(f *testing.F) {
 }
 
 func TestReceivedFilesAreMarked(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "tool.command")
-	if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+	// The mark is set on the partial file, so it must survive the rename.
+	path, err := SaveUniqueFile(t.TempDir(), "tool.command", strings.NewReader("x"), 1)
+	if err != nil {
 		t.Fatal(err)
 	}
-	markReceived(path)
 	switch runtime.GOOS {
 	case "darwin":
 		if out, err := exec.Command("/usr/bin/xattr", "-p", "com.apple.quarantine", path).Output(); err != nil || !strings.Contains(string(out), "ClipBridge") {
