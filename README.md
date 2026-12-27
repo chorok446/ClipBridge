@@ -25,6 +25,7 @@ Share your clipboard, links and files between a Galaxy phone, Macs and Windows P
 | Get an earlier item from **Recent** | Tap it | Click it | Click it |
 
 - **Send files and links to** chooses one device or all of them. Text and images always go to every connected device.
+- If you replace or lose a device, remove just that one on the hub Mac under **Settings → Connection**. The time of last contact tells apart devices with the same name. What a device already received stays on it.
 - Turn on **Auto send** and **Auto receive** separately on each device. With Auto receive on, an incoming link opens in the browser immediately.
 - If Auto receive was off, pick the file from **Recent** within 10 minutes.
 - Copying a single photo file in Finder also sends the image. Use **Send files** for several files or other types.

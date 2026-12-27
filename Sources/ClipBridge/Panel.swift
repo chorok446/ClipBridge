@@ -87,6 +87,13 @@ struct Panel: View {
         } message: {
             Text(tr("공유 중인 항목과 기록도 지워집니다. 기기마다 다시 연결해야 합니다.", "Shared items and the history are cleared too. Each device must be connected again."))
         }
+        .alert(tr("\(model.removing?.name ?? "") 연결을 해제할까요?", "Remove \(model.removing?.name ?? "")?"),
+               isPresented: Binding(get: { model.removing != nil }, set: { if !$0 { model.removing = nil } }), presenting: model.removing) { device in
+            Button(tr("취소", "Cancel"), role: .cancel) {}
+            Button(tr("연결 해제", "Remove"), role: .destructive) { model.command("removeDevice", ["target": device.id]) }
+        } message: { _ in
+            Text(tr("다시 사용하려면 새 코드로 연결해야 합니다. 다른 기기와 공유 기록은 그대로 유지됩니다.", "It needs a new code to connect again. Your other devices and the shared items stay."))
+        }
         .alert(tr("최근 공유를 비울까요?", "Clear recent items?"), isPresented: $model.confirmClear) {
             Button(tr("취소", "Cancel"), role: .cancel) {}
             Button(tr("비우기", "Clear"), role: .destructive) { model.command("clearHistory") }
@@ -249,6 +256,19 @@ struct Panel: View {
                 icon("arrow.left", tr("뒤로", "Back")) { model.showSettings = false }
                 Text(tr("설정", "Settings")).font(.system(size: 21, weight: .bold)).accessibilityAddTraits(.isHeader)
             }.frame(height: 56).padding(.leading, -12)
+            ScrollView { options }
+            Text(model.status).font(.system(size: 13)).foregroundStyle(Look.muted).lineLimit(3).textSelection(.enabled).padding(.vertical, 12)
+            HStack {
+                Spacer()
+                Button(tr("앱 종료", "Quit app")) { NSApp.terminate(nil) }.buttonStyle(Filled(wide: false))
+            }.padding(.bottom, 20)
+        }.padding(.horizontal, 24).padding(.top, 8)
+            .onAppear { model.command("history") }
+            .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in model.command("history") }
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 0) {
             group(tr("업데이트", "Updates"))
             item(model.updateVersion.isEmpty ? tr("버전 \(model.version)", "Version \(model.version)") : tr("새 버전 \(model.updateVersion)", "Version \(model.updateVersion) is available"),
                  model.updateVersion.isEmpty ? "" : tr("설치하면 앱이 다시 시작됩니다", "The app restarts after installing")) {
@@ -273,21 +293,24 @@ struct Panel: View {
                 }
                 Rectangle().fill(Look.line).frame(height: 1)
                 item(tr("등록 기기 \(model.count)대", "\(model.count) enrolled device\(model.count == 1 ? "" : "s")"),
-                     model.devices.map(\.name).joined(separator: ", ")) {
-                    Button(tr("모두 해제", "Remove all")) { model.revoke = true }.buttonStyle(Filled(ink: Look.red, wide: false))
+                     model.count == 0 ? tr("홈의 ‘기기 추가’에서 연결합니다", "Use “Add device” on the main screen") : "") {
+                    if model.count > 0 {
+                        Button(tr("모두 해제", "Remove all")) { model.revoke = true }.buttonStyle(Filled(ink: Look.red, wide: false))
+                    }
+                }
+                ForEach(model.devices) { device in
+                    Rectangle().fill(Look.line).frame(height: 1)
+                    item(device.name, device.activity) {
+                        Button(tr("연결 해제", "Remove")) { model.removing = device }.buttonStyle(Filled(ink: Look.red, wide: false))
+                            .accessibilityLabel(tr("\(device.name) 연결 해제", "Remove \(device.name)"))
+                    }
                 }
             } else {
                 item(model.hubName, model.host) {
                     Button(tr("연결 삭제", "Disconnect")) { model.command("reset") }.buttonStyle(Filled(ink: Look.red, wide: false))
                 }
             }
-            Text(model.status).font(.system(size: 13)).foregroundStyle(Look.muted).lineLimit(3).textSelection(.enabled).padding(.top, 14)
-            Spacer()
-            HStack {
-                Spacer()
-                Button(tr("앱 종료", "Quit app")) { NSApp.terminate(nil) }.buttonStyle(Filled(wide: false))
-            }.padding(.bottom, 20)
-        }.padding(.horizontal, 24).padding(.top, 8)
+        }
     }
 
     // MARK: First run
