@@ -732,7 +732,9 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 		case "mode":
 			mode(e.Host, e.Sharing)
 		case "history":
-			updateDevices(e.Devices)
+			if e.Devices != nil { // Clearing the history says nothing about devices.
+				updateDevices(e.Devices)
+			}
 			updateHistory(e.History)
 		case "link":
 			online = e.Value == "connected"

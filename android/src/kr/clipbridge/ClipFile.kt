@@ -30,7 +30,7 @@ internal object ClipFile {
         return (name ?: uri.lastPathSegment ?: "").take(200).ifBlank { "shared-file.bin" }
     }
 
-    fun send(c: Context, host: String, pin: String, token: String, uri: Uri, target: String) {
+    fun send(c: Context, host: String, pin: String, token: String, uri: Uri, target: String, calls: Wire.Calls) {
         if (uri.scheme != "content") throw Rejected(tr("이 앱이 공유한 파일은 읽을 수 없습니다.", "Files shared by this app can't be read."))
         // Providers may report a wrong or missing size, so copy first and announce the exact length.
         val temp = File.createTempFile("send-", null, c.cacheDir)
@@ -61,7 +61,7 @@ internal object ClipFile {
                 .put("name", displayName(c, uri))
                 .put("size", temp.length())
             if (target.isNotEmpty()) req.put("target", target)
-            val reply = JSONObject(Wire.exchange(host, 48321, pin, false, req.toString(), file = temp).response)
+            val reply = JSONObject(Wire.exchange(host, 48321, pin, false, req.toString(), calls = calls, file = temp).response)
             if (reply.has("error")) throw Rejected(reply.getString("error"))
             if (!reply.has("file")) throw IOException("no receipt")
         } finally {

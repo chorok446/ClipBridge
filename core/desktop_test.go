@@ -69,11 +69,11 @@ func TestSharingPersistenceAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	d1.handle(Command{Op: "auto", Auto: true, Sharing: 2})
-	d1.generation.Add(1)
+	d1.unwatch()
 
 	events2 := make(chan Event, 16)
 	d2 := &Desktop{dir: dir, hub: h, emit: func(e Event) { events2 <- e }}
-	defer d2.generation.Add(1)
+	defer d2.disconnect()
 	d2.handle(Command{Op: "init"})
 
 	gotMode := false

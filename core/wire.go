@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -24,6 +25,7 @@ const (
 	historyLifetime      = 24 * time.Hour
 	maxHistoryItems      = 20
 	maxHistoryImageBytes = 64 << 20
+	maxEvents            = 64 // Clipboard and link events; files have their own limit.
 	watchTime            = 18 * time.Second
 )
 
@@ -160,17 +162,36 @@ func verifyPin(pin string, fullOut *string) func(tls.ConnectionState) error {
 // Each TLS connection carries exactly one request and response. Only the
 // certificate pin from the out-of-band pairing screen is trusted, never a CA.
 func exchange(addr, pin string, req Request) (Reply, string, error) {
+	return exchangeContext(context.Background(), addr, pin, req)
+}
+
+// dial connects to the hub whose certificate starts with pin. Cancelling ctx later
+// does not affect the connection; use closeOnCancel for that.
+func dial(ctx context.Context, addr, pin string, full *string) (net.Conn, error) {
+	d := tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 4 * time.Second},
+		Config:    &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: verifyPin(pin, full)},
+	}
+	return d.DialContext(ctx, "tcp4", addr)
+}
+
+// closeOnCancel interrupts reads and writes on conn when ctx is cancelled.
+func closeOnCancel(ctx context.Context, conn net.Conn) (stop func() bool) {
+	return context.AfterFunc(ctx, func() { conn.Close() })
+}
+
+func exchangeContext(ctx context.Context, addr, pin string, req Request) (Reply, string, error) {
 	var res Reply
 	var full string
 	if (req.Op == "pair" && len(pin) != 16) || (req.Op != "pair" && len(pin) != 52) {
 		return res, "", errPin
 	}
-	opt := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: verifyPin(pin, &full)}
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 4 * time.Second}, "tcp4", addr, opt)
+	conn, err := dial(ctx, addr, pin, &full)
 	if err != nil {
 		return res, "", err
 	}
 	defer conn.Close()
+	defer closeOnCancel(ctx, conn)()
 	deadline := 5 * time.Second
 	if req.Op == "watch" {
 		deadline += watchTime
@@ -211,7 +232,7 @@ func exchange(addr, pin string, req Request) (Reply, string, error) {
 	return res, full, nil
 }
 
-func pair(host, code string) (Credentials, error) {
+func pair(ctx context.Context, host, code string) (Credentials, error) {
 	code = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(code)))
 	if len(code) != 22 {
 		return Credentials{}, errors.New("연결 코드 22자를 모두 입력하세요")
@@ -220,7 +241,7 @@ func pair(host, code string) (Credentials, error) {
 	if err != nil {
 		return Credentials{}, err
 	}
-	r, pin, err := exchange(addr, code[:16], Request{Op: "pair", Code: code[16:], Device: LocalDeviceName()})
+	r, pin, err := exchangeContext(ctx, addr, code[:16], Request{Op: "pair", Code: code[16:], Device: LocalDeviceName()})
 	if err != nil {
 		return Credentials{}, err
 	}

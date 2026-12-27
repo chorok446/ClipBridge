@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -9,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -109,7 +112,7 @@ type historyEntry struct {
 }
 
 type busEvent struct {
-	prevID  string
+	seq     uint64
 	id      string
 	author  string
 	target  string
@@ -138,6 +141,8 @@ type hub struct {
 	until, itemUntil       time.Time
 	remaining              int
 	revision, author, text string
+	epoch                  string // Random per run. Prefixes every revision.
+	seq                    uint64 // Counts revisions; see wake.
 	expires                *time.Timer
 	onPair                 func(int)
 }
@@ -152,7 +157,8 @@ func startHub(path, bind string, onPair func(int)) (*hub, error) {
 		return nil, err
 	}
 	_ = os.RemoveAll(spoolPath(path))
-	h := &hub{uploads: make(chan struct{}, 2), id: id, path: path, listener: ln, changed: make(chan struct{}), revision: secret(), onPair: onPair}
+	h := &hub{uploads: make(chan struct{}, 2), id: id, path: path, listener: ln, changed: make(chan struct{}), epoch: secret()[:39], onPair: onPair}
+	h.wake()
 	go h.serve()
 	return h, nil
 }
@@ -272,33 +278,57 @@ func (h *hub) revoke() error {
 	return save(h.path, h.id)
 }
 
+// wake starts a new revision. Revisions are opaque to clients but ordered for the hub,
+// so a client that was away for long still gets exactly what it has not seen.
 func (h *hub) wake() string {
-	h.revision = secret()
+	h.seq++
+	h.revision = h.epoch + base.EncodeToString(binary.BigEndian.AppendUint64(nil, h.seq))
 	close(h.changed)
 	h.changed = make(chan struct{})
 	return h.revision
 }
 
 func (h *hub) pushEvent(ev busEvent) string {
+	ev.id = h.wake()
+	ev.seq = h.seq
+	h.events = append(h.events, ev)
+	h.pruneEvents()
+	return ev.id
+}
+
+// pruneEvents bounds the events kept for clients that are away. File events live as
+// long as their file, see forgetMissingFiles, so that many copies can't push them out.
+func (h *hub) pruneEvents() {
 	now := time.Now().UTC()
-	kept := h.events[:0]
-	for _, old := range h.events {
-		if now.Before(old.expires) {
-			kept = append(kept, old)
+	h.events = slices.DeleteFunc(h.events, func(ev busEvent) bool { return !now.Before(ev.expires) })
+	others, images := 0, 0
+	for i := len(h.events) - 1; i >= 0; i-- {
+		ev := &h.events[i]
+		if ev.kind != "file" {
+			others++
+		}
+		if images += len(ev.image); images > maxHistoryImageBytes {
+			ev.image = nil
+		}
+		if others > maxEvents && ev.kind != "file" {
+			ev.expires = time.Time{}
 		}
 	}
-	h.events = kept
-	ev.prevID = h.revision
-	ev.id = h.wake()
-	h.events = append(h.events, ev)
-	if len(h.events) > maxSpooledFiles {
-		h.events = append([]busEvent(nil), h.events[len(h.events)-maxSpooledFiles:]...)
+	h.events = slices.DeleteFunc(h.events, func(ev busEvent) bool { return ev.expires.IsZero() })
+}
+
+// seen returns how far a client got. A revision from before the hub restarted
+// predates every event.
+func (h *hub) seen(revision string) uint64 {
+	tail, ok := strings.CutPrefix(revision, h.epoch)
+	if !ok {
+		return 0
 	}
-	// File events carry no payload, but bound the memory held by superseded images.
-	for i := 0; i < len(h.events)-16; i++ {
-		h.events[i].image = nil
+	b, err := base.DecodeString(tail)
+	if err != nil || len(b) != 8 {
+		return 0
 	}
-	return ev.id
+	return binary.BigEndian.Uint64(b)
 }
 
 // Called under h.mu. Replacing the channel wakes all waiting desktops.
@@ -483,6 +513,7 @@ func (h *hub) pruneHistory() {
 		totalImages += len(entry.image)
 		kept = append(kept, entry)
 	}
+	clear(h.history[len(kept):]) // Release the images.
 	h.history = kept
 }
 
@@ -598,9 +629,8 @@ func (h *hub) handle(r Request, local bool) Reply {
 		h.expires = time.AfterFunc(lifetime, func() {
 			h.mu.Lock()
 			defer h.mu.Unlock()
-			if h.revision == rev {
-				h.clear()
-			}
+			h.expireIfNeeded()
+			h.pruneEvents()
 		})
 		return Reply{ID: rev}
 	case "get":
@@ -670,57 +700,37 @@ func (h *hub) handle(r Request, local bool) Reply {
 		}
 		now := time.Now().UTC()
 		selfID := publicDeviceID(sender)
-		startIdx := -1
-		for i, ev := range h.events {
-			if ev.prevID == r.After {
-				startIdx = i
-				break
+		seen := h.seen(r.After)
+		for _, ev := range h.events {
+			if ev.seq <= seen || !now.Before(ev.expires) || ev.author == sender {
+				continue
 			}
-			if ev.id == r.After {
-				startIdx = i + 1
-				break
+			if ev.target != "" && ev.target != selfID {
+				continue
 			}
-		}
-		if startIdx >= 0 {
-			for i := startIdx; i < len(h.events); i++ {
-				ev := h.events[i]
-				if !now.Before(ev.expires) || ev.author == sender {
-					continue
-				}
-				if ev.target != "" && ev.target != selfID {
-					continue
-				}
-				switch ev.kind {
-				case "link":
-					return Reply{ID: ev.id, OpenURL: ev.openURL, From: h.nameOf(ev.author)}
-				case "file":
-					if ev.file != nil {
-						return Reply{ID: ev.id, File: ev.file, From: h.nameOf(ev.author)}
+			switch ev.kind {
+			case "link":
+				return Reply{ID: ev.id, OpenURL: ev.openURL, From: h.nameOf(ev.author)}
+			case "file":
+				return Reply{ID: ev.id, File: ev.file, From: h.nameOf(ev.author)}
+			case "clip":
+				if len(ev.image) > 0 || ev.text != "" {
+					out := Reply{ID: ev.id, Text: ev.text, From: h.nameOf(ev.author)}
+					if r.Images && len(ev.image) > 0 {
+						out.Image = ev.image
+						out.Size = len(ev.image)
 					}
-				case "clip":
-					if len(ev.image) > 0 || ev.text != "" {
-						out := Reply{ID: ev.id, Text: ev.text, From: h.nameOf(ev.author)}
-						if r.Images && len(ev.image) > 0 {
-							out.Image = ev.image
-							out.Size = len(ev.image)
-						}
-						return out
-					}
+					return out
 				}
 			}
-			return Reply{ID: h.revision}
 		}
-		out := Reply{ID: h.revision}
-		if sender != h.author {
-			out = h.payload(r.Images)
-		}
-		return out
+		return Reply{ID: h.revision}
 	default:
 		return Reply{Error: errFormat.Error()}
 	}
 }
 
-func perform(h *hub, cred Credentials, r Request) (Reply, error) {
+func perform(ctx context.Context, h *hub, cred Credentials, r Request) (Reply, error) {
 	if h != nil {
 		out := h.handle(r, true)
 		if out.Error != "" {
@@ -736,6 +746,6 @@ func perform(h *hub, cred Credentials, r Request) (Reply, error) {
 	if r.Device == "" {
 		r.Device = LocalDeviceName()
 	}
-	out, _, err := exchange(addr, cred.Pin, r)
+	out, _, err := exchangeContext(ctx, addr, cred.Pin, r)
 	return out, err
 }
