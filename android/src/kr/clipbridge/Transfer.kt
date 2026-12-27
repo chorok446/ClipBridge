@@ -31,6 +31,8 @@ internal object Transfer {
 
     private fun disconnected() = tr("연결을 삭제해 중단했습니다.", "Stopped because the connection was deleted.")
 
+    private fun cancelled() = tr("전송을 취소했습니다.", "Canceled.")
+
     fun settings(c: Context): SharedPreferences =
         c.getSharedPreferences("peer", Context.MODE_PRIVATE)
 
@@ -149,18 +151,22 @@ internal object Transfer {
         val pin = pref.getString("pin", "") ?: ""
         val token = pref.getString("token", "") ?: ""
         val calls = calls
+        val moving = Moving.begin(true, uris.size, calls)
         IO.execute {
             var sent = 0
             try {
                 for (uri in uris) {
+                    moving.next()
                     a.runOnUiThread { progress(tr("파일 전송 중… (${sent + 1}/${uris.size})", "Sending files… (${sent + 1}/${uris.size})")) }
-                    ClipFile.send(a, address, pin, token, uri, target, calls)
+                    ClipFile.send(a, address, pin, token, uri, target, moving)
                     sent++
                 }
                 a.runOnUiThread { cb.done(true, tr("파일 ${uris.size}개를 보냈습니다. 허브에서 10분간 받을 수 있어요.", "Sent ${uris.size} file${if (uris.size == 1) "" else "s"}. Available on the hub for 10 minutes.")) }
             } catch (e: Exception) {
-                val reason = if (calls.stopped) disconnected() else if (e is ClipFile.Rejected) e.message else tr("네트워크와 허브를 확인하세요.", "Check the network and hub.")
+                val reason = if (moving.cancelled) cancelled() else if (calls.stopped) disconnected() else if (e is ClipFile.Rejected) e.message else tr("네트워크와 허브를 확인하세요.", "Check the network and hub.")
                 a.runOnUiThread { cb.done(false, tr("${uris.size}개 중 ${sent}개 전송 · $reason", "Sent $sent of ${uris.size} · $reason")) }
+            } finally {
+                moving.end()
             }
         }
     }
@@ -171,13 +177,20 @@ internal object Transfer {
         val pin = pref.getString("pin", "") ?: ""
         val token = pref.getString("token", "") ?: ""
         val calls = calls
+        val moving = Moving.begin(false, 1, calls)
         IO.execute {
             try {
-                val name = ClipFile.receive(a, address, pin, token, itemId, calls)
+                val name = ClipFile.receive(a, address, pin, token, itemId, moving)
                 a.runOnUiThread { cb.done(true, tr("저장 완료 · 다운로드/ClipBridge/$name", "Saved · Download/ClipBridge/$name")) }
             } catch (e: Exception) {
+                if (moving.cancelled) {
+                    a.runOnUiThread { cb.done(false, cancelled()) }
+                    return@execute
+                }
                 val reason = if (calls.stopped) disconnected() else if (e is ClipFile.Rejected) e.message else tr("저장 공간과 허브 연결을 확인하세요.", "Check your storage and the hub connection.")
                 a.runOnUiThread { cb.done(false, tr("파일 받기 실패 · $reason", "Couldn't receive the file · $reason")) }
+            } finally {
+                moving.end()
             }
         }
     }

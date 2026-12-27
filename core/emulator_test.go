@@ -74,6 +74,12 @@ func TestEmulatorHub(t *testing.T) {
 			}
 			h.mu.Unlock()
 			write("reply", names)
+		case "remove":
+			for _, dev := range h.handle(Request{Op: "devices"}, true).Devices {
+				if _, err := h.remove(dev.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
 		case "clear":
 			h.mu.Lock()
 			h.clear()

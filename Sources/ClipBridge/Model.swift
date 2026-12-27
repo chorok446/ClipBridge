@@ -48,7 +48,21 @@ struct HistoryItem: Decodable, Identifiable {
     }
 }
 
+struct Transfer: Decodable, Equatable {
+    var name: String
+    var sending: Bool
+    var percent: Int
+    var waiting: Int
+
+    /// The name comes last because a long one is cut off.
+    var summary: String {
+        let state = sending ? tr("보내는 중 \(percent)%", "Sending \(percent)%") : tr("받는 중 \(percent)%", "Receiving \(percent)%")
+        return state + (waiting > 0 ? tr(" (대기 \(waiting)개)", " (\(waiting) waiting)") : "") + (name.isEmpty ? "" : " · " + name)
+    }
+}
+
 struct Event: Decodable {
+    var transfer: Transfer?
     var image: Data?
     var history: [HistoryItem]?
     var devices: [DeviceInfo]?
@@ -89,6 +103,7 @@ final class Model: ObservableObject {
     @Published var devices: [DeviceInfo] = []
     @Published var targetDevice = ""
     @Published var lastSavedFile = ""
+    @Published var transfer: Transfer?
     // Not @State: its macro plugin ships only with Xcode, and this app builds with Command Line Tools.
     @Published var dropTargeted = false
     @Published var updateVersion = ""
@@ -351,6 +366,7 @@ final class Model: ObservableObject {
         case "paired":
             count = e.count; invitation = ""
             if count > 0 { status = tr("새 기기를 연결했습니다.", "New device connected.") }
+        case "transfer": transfer = e.transfer
         case "fileSaved":
             lastSavedFile = e.value
         case "openLink":

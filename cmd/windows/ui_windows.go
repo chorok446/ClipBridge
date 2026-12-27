@@ -50,6 +50,7 @@ const (
 	idSettings   = 20
 	idBack       = 21
 	idKeepOpen   = 22
+	idStopFiles  = 23
 	idFirstItem  = 1000
 )
 
@@ -91,6 +92,7 @@ var (
 	historyItems    []core.HistoryItem
 	wheel           int // Unused part of a mouse wheel turn
 	deviceItems     []core.DeviceInfo
+	transfer        *core.Transfer // Files on their way, or nil
 	listProcPointer = syscall.NewCallback(listHandler)
 )
 
@@ -244,6 +246,7 @@ func buildControls() {
 		return core.T("파일과 링크 받을 기기") + "  " + targetName()
 	}})
 	add(&button{id: idHistClear, page: pageHome, style: styleLink, x: 376, y: 366, w: 80, h: 36, text: fixed("비우기")})
+	add(&button{id: idStopFiles, page: pageHome, style: styleLink, x: 336, y: -50, w: 72, h: 44, text: fixed("취소")})
 	add(&button{id: idSettings, page: pageHome, style: styleIcon, x: 416, y: -50, w: 44, h: 44, glyph: glyphSettings, text: fixed("설정")})
 
 	add(&button{id: idBack, page: pageSettings, style: styleIcon, x: 12, y: 14, w: 44, h: 44, glyph: glyphBack, text: fixed("뒤로")})
@@ -326,6 +329,9 @@ func refresh() {
 		shown := b.page == page
 		if b.id == idHistClear {
 			shown = shown && len(historyItems) > 0
+		}
+		if b.id == idStopFiles {
+			shown = shown && transfer != nil
 		}
 		name := b.text()
 		if b.on != nil {
@@ -426,7 +432,12 @@ func paintWindow(target uintptr) {
 				text(core.T("아직 공유한 내용이 없습니다. 복사한 글, 링크, 사진, 파일이 여기에 표시됩니다."), 24, 408, 432, 60, 14, 400, theme.muted, wrapText)
 			}
 			c.fill(s(24), s(clientH-56), s(432), max(1, s(1)), theme.line)
-			text(core.T("창에 파일을 끌어 놓아도 보냅니다"), 24, clientH-50, 380, 44, 13, 400, theme.muted, alignLeft)
+			if transfer != nil {
+				c.fill(s(24), s(clientH-57), s(432*transfer.Percent/100), s(3), theme.accent)
+				text(transferSummary(), 24, clientH-50, 308, 44, 13, 400, theme.ink, alignLeft)
+			} else {
+				text(core.T("창에 파일을 끌어 놓아도 보냅니다"), 24, clientH-50, 380, 44, 13, 400, theme.muted, alignLeft)
+			}
 		case pageSettings:
 			text(core.T("설정"), 60, 14, 380, 44, 22, 700, theme.ink, alignLeft)
 			group := func(name string, y int) { text(name, 24, y, 432, 22, 14, 700, theme.accent, alignLeft) }
@@ -447,6 +458,32 @@ func paintWindow(target uintptr) {
 			text(statusText, 24, clientH-64, 300, 40, 14, 400, theme.muted, wrapText)
 		}
 	})
+}
+
+// The name comes last because a long one is cut off.
+func transferSummary() string {
+	state := core.T("받는 중 %d%%")
+	if transfer.Sending {
+		state = core.T("보내는 중 %d%%")
+	}
+	out := fmt.Sprintf(state, transfer.Percent)
+	if transfer.Waiting > 0 {
+		out += fmt.Sprintf(core.T(" (대기 %d개)"), transfer.Waiting)
+	}
+	if transfer.Name != "" {
+		out += " · " + transfer.Name
+	}
+	return out
+}
+
+func updateTransfer(now *core.Transfer) {
+	toggled := (now == nil) != (transfer == nil)
+	transfer = now
+	if toggled {
+		refresh() // The cancel button comes or goes.
+	} else {
+		user.NewProc("InvalidateRect").Call(window, 0, 0)
+	}
 }
 
 func hubTitle() string {

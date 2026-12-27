@@ -410,16 +410,16 @@ func openForSending(path string) (*os.File, int, error) {
 	return f, int(st.Size()), nil
 }
 
-func (h *hub) storeLocalFile(path, target string) (FileInfo, error) {
+func (h *hub) storeLocalFile(m *moving, path, target string) (FileInfo, error) {
 	f, size, err := openForSending(path)
 	if err != nil {
 		return FileInfo{}, err
 	}
 	defer f.Close()
-	return h.storeFileFromReader("local", filepath.Base(path), target, size, f)
+	return h.storeFileFromReader("local", filepath.Base(path), target, size, m.count(f, filepath.Base(path), size))
 }
 
-func uploadFileClient(ctx context.Context, cred Credentials, localPath, target string) (FileInfo, error) {
+func uploadFileClient(m *moving, cred Credentials, localPath, target string) (FileInfo, error) {
 	f, size, err := openForSending(localPath)
 	if err != nil {
 		return FileInfo{}, err
@@ -429,12 +429,12 @@ func uploadFileClient(ctx context.Context, cred Credentials, localPath, target s
 	if err != nil {
 		return FileInfo{}, err
 	}
-	conn, err := dialPinned(ctx, addr, cred.Pin)
+	conn, err := dialPinned(m.ctx, addr, cred.Pin)
 	if err != nil {
 		return FileInfo{}, err
 	}
 	defer conn.Close()
-	defer closeOnCancel(ctx, conn)()
+	defer closeOnCancel(m.ctx, conn)()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	req := Request{
 		Op:     "putFile",
@@ -458,7 +458,7 @@ func uploadFileClient(ctx context.Context, cred Credentials, localPath, target s
 		return FileInfo{}, errFormat
 	}
 	conn.SetDeadline(time.Now().Add(fileTimeout))
-	if _, err := io.CopyN(conn, f, int64(size)); err != nil {
+	if _, err := io.CopyN(conn, m.count(f, filepath.Base(localPath), size), int64(size)); err != nil {
 		return FileInfo{}, err
 	}
 	var res Reply
@@ -474,7 +474,7 @@ func uploadFileClient(ctx context.Context, cred Credentials, localPath, target s
 	return *res.File, nil
 }
 
-func downloadFileToDir(ctx context.Context, h *hub, cred Credentials, itemID, destDir string) (string, FileInfo, error) {
+func downloadFileToDir(m *moving, h *hub, cred Credentials, itemID, destDir string) (string, FileInfo, error) {
 	if h != nil {
 		sf, err := h.lookupFile("local", itemID)
 		if err != nil {
@@ -485,19 +485,19 @@ func downloadFileToDir(ctx context.Context, h *hub, cred Credentials, itemID, de
 			return "", FileInfo{}, errors.New("임시 파일을 열 수 없습니다")
 		}
 		defer f.Close()
-		saved, err := SaveUniqueFile(destDir, sf.info.Name, f, sf.info.Size)
+		saved, err := SaveUniqueFile(destDir, sf.info.Name, m.count(f, sf.info.Name, sf.info.Size), sf.info.Size)
 		return saved, sf.info, err
 	}
 	addr, err := address(cred.Host)
 	if err != nil {
 		return "", FileInfo{}, err
 	}
-	conn, err := dialPinned(ctx, addr, cred.Pin)
+	conn, err := dialPinned(m.ctx, addr, cred.Pin)
 	if err != nil {
 		return "", FileInfo{}, err
 	}
 	defer conn.Close()
-	defer closeOnCancel(ctx, conn)()
+	defer closeOnCancel(m.ctx, conn)()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	req := Request{
 		Op:     "getFile",
@@ -519,7 +519,7 @@ func downloadFileToDir(ctx context.Context, h *hub, cred Credentials, itemID, de
 		return "", FileInfo{}, errFormat
 	}
 	conn.SetDeadline(time.Now().Add(fileTimeout))
-	saved, err := SaveUniqueFile(destDir, res.File.Name, conn, res.Size)
+	saved, err := SaveUniqueFile(destDir, res.File.Name, m.count(conn, res.File.Name, res.Size), res.Size)
 	return saved, *res.File, err
 }
 

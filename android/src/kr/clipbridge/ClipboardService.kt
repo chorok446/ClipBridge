@@ -216,11 +216,15 @@ class ClipboardService : AccessibilityService() {
     private fun receiveFile(s: Session, id: String, name: String, from: String) {
         if (session !== s) return
         main.post { notice(s, tr("파일 받는 중 · ", "Receiving file · ") + name) }
+        val moving = Moving.begin(false, 1, s.calls)
         val result = try {
             tr("${from}파일을 받았습니다 · ", "${from}File received · ") +
-                ClipFile.receive(this, s.host, s.pin, s.token, id, s.calls)
+                ClipFile.receive(this, s.host, s.pin, s.token, id, moving)
         } catch (_: Exception) {
-            tr("파일 받기 실패 · 앱의 최근 공유 기록에서 다시 받으세요", "Couldn't receive the file · Try again from Recent in the app")
+            if (moving.cancelled) tr("파일 받기를 취소했습니다", "File transfer canceled")
+            else tr("파일 받기 실패 · 앱의 최근 공유 기록에서 다시 받으세요", "Couldn't receive the file · Try again from Recent in the app")
+        } finally {
+            moving.end()
         }
         main.post { notice(s, result) }
     }

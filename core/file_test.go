@@ -155,14 +155,14 @@ func TestSpoolLifecycle(t *testing.T) {
 	if err := os.WriteFile(src, []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	info, err := h.storeLocalFile(src, "")
+	info, err := h.storeLocalFile(nil, src, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out := h.handle(Request{Op: "get", ItemID: info.ID}, true); out.Error == "" {
 		t.Fatal("a file must not be returned as clipboard text")
 	}
-	if _, err := h.storeLocalFile(filepath.Dir(src), ""); err == nil {
+	if _, err := h.storeLocalFile(nil, filepath.Dir(src), ""); err == nil {
 		t.Fatal("accepted a folder")
 	}
 	h.mu.Lock()

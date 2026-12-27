@@ -91,6 +91,9 @@ func TestScreens(t *testing.T) {
 	updateHistory(items)
 	setStatus("samsung SM-S931N · " + core.T("받기 완료 · Ctrl+V로 붙여넣으세요."))
 	snap("home-en-dark-150")
+	updateTransfer(&core.Transfer{Name: "아주 긴 이름의 여름 휴가 가족 사진 모음 원본.zip", Sending: true, Percent: 45, Waiting: 2})
+	snap("sending-en-dark-150")
+	updateTransfer(nil)
 	updateVersion = "0.5.0"
 	open(pageSettings)
 	snap("settings-en-dark-150")
@@ -99,6 +102,9 @@ func TestScreens(t *testing.T) {
 	refresh()
 	snap("settings-ko")
 	open(pageHome)
+	updateTransfer(&core.Transfer{Name: "회의 자료.pdf", Percent: 80})
+	snap("receiving-ko")
+	updateTransfer(nil)
 	online = false
 	sending = false
 	setStatus(core.T("허브에 연결할 수 없습니다. IP와 네트워크를 확인하세요"))
@@ -110,7 +116,7 @@ func TestScreens(t *testing.T) {
 		name := map[bool]string{false: "tray-menu-ko", true: "tray-menu-en-dark"}[night]
 		snapMenu(t, dir, name)
 	}
-	if shots != 6 {
+	if shots != 8 {
 		t.Fatal("missing screens")
 	}
 }
