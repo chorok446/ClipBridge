@@ -57,7 +57,8 @@ jobs:
       - name: Test native clipboard and build GUI
         shell: bash
         run: |
-          go vet ./cmd/windows
+          go vet ./core ./cmd/windows
+          go test ./core
           mkdir -p dist/screens
           CLIPBRIDGE_SCREENS="$(cygpath -w "$PWD/dist/screens")" go test -v ./cmd/windows
           ./script/windows.sh
