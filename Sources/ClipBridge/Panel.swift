@@ -127,11 +127,21 @@ struct Panel: View {
             }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             if model.invitation.isEmpty { recent } else { invite }
             Spacer(minLength: 0)
-            Rectangle().fill(Look.line).frame(height: 1)
+            Rectangle().fill(Look.line).frame(height: 1).overlay(alignment: .leading) {
+                if let moving = model.transfer {
+                    GeometryReader { Rectangle().fill(Look.accent).frame(width: $0.size.width * CGFloat(moving.percent) / 100, height: 3).offset(y: -1) }
+                }
+            }
             HStack {
-                Text(tr("창에 파일을 끌어 놓아도 보냅니다", "You can also drop files on this window")).font(.system(size: 12)).foregroundStyle(Look.muted)
+                if let moving = model.transfer {
+                    Text(moving.summary).font(.system(size: 12)).monospacedDigit().lineLimit(1).truncationMode(.middle).help(moving.name)
+                    link(tr("취소", "Cancel")) { model.command("cancelTransfers") }
+                        .accessibilityLabel(tr("파일 전송 취소", "Cancel file transfer"))
+                } else {
+                    Text(tr("창에 파일을 끌어 놓아도 보냅니다", "You can also drop files on this window")).font(.system(size: 12)).foregroundStyle(Look.muted)
+                }
                 Spacer()
-                if !model.updateVersion.isEmpty {
+                if model.transfer == nil && !model.updateVersion.isEmpty {
                     Button(model.updateTitle) { model.showSettings = true }.buttonStyle(.plain)
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Look.accent)
                 }

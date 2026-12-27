@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.Locale
 import org.json.JSONObject
 
@@ -30,7 +31,7 @@ internal object ClipFile {
         return (name ?: uri.lastPathSegment ?: "").take(200).ifBlank { "shared-file.bin" }
     }
 
-    fun send(c: Context, host: String, pin: String, token: String, uri: Uri, target: String, calls: Wire.Calls) {
+    fun send(c: Context, host: String, pin: String, token: String, uri: Uri, target: String, moving: Moving) {
         if (uri.scheme != "content") throw Rejected(tr("이 앱이 공유한 파일은 읽을 수 없습니다.", "Files shared by this app can't be read."))
         // Providers may report a wrong or missing size, so copy first and announce the exact length.
         val temp = File.createTempFile("send-", null, c.cacheDir)
@@ -47,6 +48,7 @@ internal object ClipFile {
                     while (true) {
                         val n = input.read(buffer)
                         if (n < 0) break
+                        if (moving.calls.stopped) throw InterruptedIOException()
                         total += n
                         if (total > MAX_BYTES) throw Rejected(tr("100 MiB 이하의 파일만 보낼 수 있습니다.", "Files can be up to 100 MiB."))
                         out.write(buffer, 0, n)
@@ -54,14 +56,16 @@ internal object ClipFile {
                     if (total == 0L) throw Rejected(tr("빈 파일은 보낼 수 없습니다.", "Empty files can't be sent."))
                 }
             }
+            val name = displayName(c, uri)
+            moving.start(name, temp.length())
             val req = JSONObject()
                 .put("op", "putFile")
                 .put("token", token)
                 .put("device", Transfer.deviceName()).put("lang", tr("ko", "en"))
-                .put("name", displayName(c, uri))
+                .put("name", name)
                 .put("size", temp.length())
             if (target.isNotEmpty()) req.put("target", target)
-            val reply = JSONObject(Wire.exchange(host, 48321, pin, false, req.toString(), calls = calls, file = temp).response)
+            val reply = JSONObject(Wire.exchange(host, 48321, pin, false, req.toString(), calls = moving.calls, file = temp, moved = moving::moved).response)
             if (reply.has("error")) throw Rejected(reply.getString("error"))
             if (!reply.has("file")) throw IOException("no receipt")
         } finally {
@@ -70,7 +74,7 @@ internal object ClipFile {
     }
 
     /** Returns the saved file name. An incomplete download never becomes visible. */
-    fun receive(c: Context, host: String, pin: String, token: String, id: String, calls: Wire.Calls = Wire.Calls()): String {
+    fun receive(c: Context, host: String, pin: String, token: String, id: String, moving: Moving): String {
         val resolver = c.contentResolver
         val req = JSONObject()
             .put("op", "getFile")
@@ -80,8 +84,9 @@ internal object ClipFile {
         var item: Uri? = null
         var saved: String? = null
         try {
-            val res = Wire.exchange(host, 48321, pin, false, req.toString(), calls = calls, maxBinary = MAX_BYTES) { frame, body, size ->
+            val res = Wire.exchange(host, 48321, pin, false, req.toString(), calls = moving.calls, maxBinary = MAX_BYTES) { frame, body, size ->
                 val name = JSONObject(frame).getJSONObject("file").getString("name")
+                moving.start(name, size.toLong())
                 val mime = MimeTypeMap.getSingleton()
                     .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.ROOT))
                 val row = ContentValues().apply {
@@ -92,7 +97,7 @@ internal object ClipFile {
                 }
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, row) ?: throw IOException("insert")
                 item = uri
-                (resolver.openOutputStream(uri) ?: throw IOException("open")).use { Wire.copyExactly(body, it, size) }
+                (resolver.openOutputStream(uri) ?: throw IOException("open")).use { Wire.copyExactly(body, it, size, moving::moved) }
                 val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                 if (resolver.update(uri, ready, null, null) != 1) throw IOException("publish")
                 saved = name

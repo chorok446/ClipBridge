@@ -30,6 +30,7 @@ internal object Wire {
     // Closing old watches lets the next session subscribe immediately.
     class Calls {
         private val sockets = HashSet<Socket>()
+        private val children = HashSet<Calls>()
         @Volatile
         var stopped = false
             private set
@@ -46,9 +47,20 @@ internal object Wire {
             sockets.remove(s)
         }
 
+        /** Calls that can be cancelled alone, and are cancelled with these. */
+        @Synchronized
+        fun child(): Calls = Calls().also { if (stopped) it.cancel() else children.add(it) }
+
+        @Synchronized
+        fun release(child: Calls) {
+            children.remove(child)
+        }
+
         @Synchronized
         fun cancel() {
             stopped = true
+            children.forEach { it.cancel() }
+            children.clear()
             val pending = sockets.toTypedArray()
             if (pending.isNotEmpty()) {
                 Thread({
@@ -144,7 +156,7 @@ internal object Wire {
         return 0
     }
 
-    fun copyExactly(input: InputStream, out: OutputStream, size: Int) {
+    fun copyExactly(input: InputStream, out: OutputStream, size: Int, moved: (Int) -> Unit = {}) {
         val buffer = ByteArray(65536)
         var left = size
         while (left > 0) {
@@ -152,6 +164,7 @@ internal object Wire {
             if (n < 0) throw EOFException()
             out.write(buffer, 0, n)
             left -= n
+            moved(n)
         }
     }
 
@@ -168,6 +181,7 @@ internal object Wire {
         image: ByteArray? = null,
         maxBinary: Int = 16 shl 20,
         file: File? = null,
+        moved: (Int) -> Unit = {},
         sink: ((frame: String, body: InputStream, size: Int) -> Unit)? = null
     ): Result {
         if (!IPV4_PATTERN.matches(host)) throw IOException("IP")
@@ -218,7 +232,7 @@ internal object Wire {
                     if (ack != "{\"ready\":true}") return Result(ack, verifiedPin)
                     if (calls.stopped) throw InterruptedIOException()
                     s.soTimeout = if (file != null) 120000 else 35000
-                    if (file != null) file.inputStream().use { it.copyTo(out, 65536) } else out.write(image!!)
+                    if (file != null) file.inputStream().use { copyExactly(it, out, file.length().toInt(), moved) } else out.write(image!!)
                     out.flush()
                 }
                 val frame = readFrame(input)

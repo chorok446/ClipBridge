@@ -28,6 +28,7 @@ Share your clipboard, links and files between a Galaxy phone, Macs and Windows P
 - If you replace or lose a device, remove just that one on the hub Mac under **Settings → Connection**. The time of last contact tells apart devices with the same name. What a device already received stays on it.
 - Turn on **Auto send** and **Auto receive** separately on each device. With Auto receive on, an incoming link opens in the browser immediately.
 - If Auto receive was off, pick the file from **Recent** within 10 minutes.
+- Progress is shown while files are on their way. **Cancel** stops all of them, including those that wait. A file you stopped receiving can be fetched from **Recent** within 10 minutes.
 - Copying a single photo file in Finder also sends the image. Use **Send files** for several files or other types.
 - Galaxy receives automatically only while unlocked. Anything copied while it was locked arrives if you unlock it within two minutes.
 - When sharing a photo from Galaxy, **Send to clipboard** sends a copy without metadata. **Send original file** keeps everything, including the location.

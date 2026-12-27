@@ -36,6 +36,8 @@ type Event struct {
 	Count   int           `json:"count"`
 	Sharing int           `json:"sharing"`
 	From    string        `json:"from,omitempty"`
+	// Transfer is null in a "transfer" event once every file is done.
+	Transfer *Transfer `json:"transfer,omitempty"`
 }
 
 // Sharing modes, stored in desktop.json and used by every client UI.
@@ -87,11 +89,13 @@ type Desktop struct {
 	receiving sync.Mutex
 	updating  sync.Mutex
 
-	mu     sync.Mutex // Guards the fields below, which Do uses from any goroutine.
-	queue  []Command
-	wake   chan struct{}
-	link   context.Context // Everything that talks to the current hub ends with it.
-	unlink context.CancelFunc
+	mu        sync.Mutex // Guards the fields below, which Do uses from any goroutine.
+	queue     []Command
+	wake      chan struct{}
+	link      context.Context // Everything that talks to the current hub ends with it.
+	unlink    context.CancelFunc
+	moving    []*moving
+	reporting bool
 }
 
 // connection returns the context of the current hub connection.
@@ -182,22 +186,23 @@ func (d *Desktop) emitHistory(ctx context.Context, h *hub, cred Credentials) {
 }
 
 // Runs outside the action queue so a large upload never delays clipboard sharing.
-func (d *Desktop) sendFile(ctx context.Context, h *hub, cred Credentials, path, target string) {
+func (d *Desktop) sendFile(ctx context.Context, m *moving, h *hub, cred Credentials, path, target string) {
 	d.sending.Lock()
 	defer d.sending.Unlock()
-	if ctx.Err() != nil { // Disconnected while waiting.
+	defer d.end(m)
+	if m.ctx.Err() != nil { // Cancelled or disconnected while waiting.
 		return
 	}
 	d.status(T("파일 전송 중 · ") + filepath.Base(path))
 	var info FileInfo
 	var err error
 	if h != nil {
-		info, err = h.storeLocalFile(path, target)
+		info, err = h.storeLocalFile(m, path, target)
 	} else {
-		info, err = uploadFileClient(ctx, cred, path, target)
+		info, err = uploadFileClient(m, cred, path, target)
 	}
 	if err != nil {
-		d.failure(ctx, err)
+		d.failure(m.ctx, err)
 		return
 	}
 	if ctx.Err() != nil {
@@ -209,24 +214,26 @@ func (d *Desktop) sendFile(ctx context.Context, h *hub, cred Credentials, path, 
 
 // Files are fetched one at a time beside the watch loop, so that a large one never
 // holds up the clipboard.
-func (d *Desktop) autoReceiveFile(ctx context.Context, h *hub, cred Credentials, id string) {
+func (d *Desktop) autoReceiveFile(m *moving, h *hub, cred Credentials, id string) {
 	d.receiving.Lock()
 	defer d.receiving.Unlock()
-	if ctx.Err() == nil {
-		d.receiveFile(ctx, h, cred, id)
-	}
+	d.receiveFile(m, h, cred, id)
 }
 
-func (d *Desktop) receiveFile(ctx context.Context, h *hub, cred Credentials, id string) {
+func (d *Desktop) receiveFile(m *moving, h *hub, cred Credentials, id string) {
+	defer d.end(m)
+	if m.ctx.Err() != nil {
+		return
+	}
 	dir, err := d.resolveDownloads()
 	if err != nil {
-		d.failure(ctx, err)
+		d.failure(m.ctx, err)
 		return
 	}
 	cleanPartials(dir)
-	saved, _, err := downloadFileToDir(ctx, h, cred, id, dir)
+	saved, _, err := downloadFileToDir(m, h, cred, id, dir)
 	if err != nil {
-		d.failure(ctx, err)
+		d.failure(m.ctx, err)
 		return
 	}
 	d.event(Event{Kind: "fileSaved", Value: saved})
@@ -395,14 +402,14 @@ func (d *Desktop) handle(c Command) {
 			return
 		}
 		h, cred := d.hub, d.config.Cred
-		go d.sendFile(ctx, h, cred, c.Path, c.Target)
+		go d.sendFile(ctx, d.begin(ctx, filepath.Base(c.Path), true), h, cred, c.Path, c.Target)
 	case "getFile":
 		if d.config.Mode == "" {
 			d.status(T("먼저 허브를 설정하세요"))
 			return
 		}
 		h, cred := d.hub, d.config.Cred
-		go d.receiveFile(ctx, h, cred, c.ItemID)
+		go d.receiveFile(d.begin(ctx, "", false), h, cred, c.ItemID)
 	case "openLink":
 		if d.config.Mode == "" {
 			d.status(T("먼저 허브를 설정하세요"))
@@ -510,7 +517,7 @@ func (d *Desktop) watch(ctx context.Context, h *hub, cred Credentials, receive b
 			case out.OpenURL != "" && isHTTPURL(out.OpenURL):
 				d.event(Event{Kind: "openLink", Value: out.OpenURL, From: out.From})
 			case out.File != nil:
-				go d.autoReceiveFile(ctx, h, cred, out.File.ID)
+				go d.autoReceiveFile(d.begin(ctx, out.File.Name, false), h, cred, out.File.ID)
 			case validText(out.Text) || len(out.Image) > 0:
 				d.event(Event{Kind: "autoClip", Value: out.Text, Image: out.Image, From: out.From})
 			}
@@ -540,6 +547,10 @@ func NewDesktop(emit func(Event)) *Desktop {
 // Do queues a command without blocking. Only content that piles up behind a slow hub
 // is refused; a change of connection or settings always takes effect.
 func (d *Desktop) Do(c Command) {
+	if c.Op == "cancelTransfers" {
+		d.cancelTransfers()
+		return
+	}
 	if c.Op == "reset" {
 		d.disconnect() // Don't wait for the command that is running now.
 	}

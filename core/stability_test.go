@@ -53,7 +53,8 @@ func TestDisconnectStopsWaitingFiles(t *testing.T) {
 	d.sending.Lock() // Another upload is running.
 	done := make(chan struct{})
 	for i := 0; i < 5; i++ {
-		go func() { d.sendFile(ctx, h, Credentials{}, src, ""); done <- struct{}{} }()
+		m := d.begin(ctx, "a.bin", true)
+		go func() { d.sendFile(ctx, m, h, Credentials{}, src, ""); done <- struct{}{} }()
 	}
 	d.Do(Command{Op: "reset"})
 	d.sending.Unlock()
@@ -341,5 +342,65 @@ func TestRemoveOneDevice(t *testing.T) {
 	defer next.stop()
 	if next.count() != 1 {
 		t.Fatal("removal not saved")
+	}
+}
+
+// blockingReader delivers half of a file and then waits, like a stalled network.
+type blockingReader struct {
+	sent chan struct{}
+	stop <-chan struct{}
+	n    int
+}
+
+func (r *blockingReader) Read(p []byte) (int, error) {
+	if r.n++; r.n == 1 {
+		return copy(p, "12345"), nil
+	}
+	if r.n == 2 {
+		close(r.sent)
+	}
+	<-r.stop
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestTransferProgressAndCancel(t *testing.T) {
+	h, _ := testHub(t)
+	d, wait := testDesktop(t, h)
+	ctx := d.connection()
+	first, second := d.begin(ctx, "first.bin", false), d.begin(ctx, "second.bin", true)
+	src := &blockingReader{sent: make(chan struct{}), stop: first.ctx.Done()}
+	dir := t.TempDir()
+	result := make(chan error, 1)
+	go func() {
+		defer d.end(first)
+		_, err := SaveUniqueFile(dir, "first.bin", first.count(src, "first.bin", 10), 10)
+		result <- err
+	}()
+	<-src.sent
+	got := wait(func(e Event) bool { return e.Kind == "transfer" && e.Transfer.Percent > 0 }).Transfer
+	if *got != (Transfer{Name: "first.bin", Percent: 50, Waiting: 1}) {
+		t.Fatalf("%+v", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "second.bin")
+	if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.Do(Command{Op: "putFile", Path: path}) // Not even started yet.
+	d.Do(Command{Op: "cancelTransfers"})
+	if err := <-result; err == nil {
+		t.Fatal("cancelled file was saved")
+	}
+	d.sendFile(ctx, second, h, Credentials{}, path, "")
+	if left, _ := os.ReadDir(dir); len(left) != 0 || len(h.files) != 0 || len(d.queue) != 0 {
+		t.Fatalf("after cancelling: %v, %d sent, %d queued", left, len(h.files), len(d.queue))
+	}
+	wait(func(e Event) bool { return e.Kind == "transfer" && e.Transfer == nil })
+	if ctx.Err() != nil {
+		t.Fatal("cancelling files must not disconnect")
+	}
+	d.sendFile(ctx, d.begin(ctx, "again", true), h, Credentials{}, path, "")
+	if len(h.files) != 1 {
+		t.Fatal("can't send after cancelling")
 	}
 }

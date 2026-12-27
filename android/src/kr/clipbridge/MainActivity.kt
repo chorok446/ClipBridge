@@ -20,6 +20,7 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.TextView
@@ -36,6 +37,9 @@ class MainActivity : Activity() {
     private var page = Page.HOME
     private var status: TextView? = null
     private var statusText = ""
+    private var progress: View? = null
+    private var progressText: TextView? = null
+    private var progressBar: ProgressBar? = null
     private var busy = false
 
     private var shared: String? = null
@@ -59,6 +63,13 @@ class MainActivity : Activity() {
             loadHistory(false)
             if (accessibilityReady() != ready) render()
             layout.postDelayed(this, 6000)
+        }
+    }
+
+    private val progressTick = object : Runnable {
+        override fun run() {
+            showProgress()
+            layout.postDelayed(this, 300)
         }
     }
 
@@ -116,11 +127,13 @@ class MainActivity : Activity() {
         }
         render()
         layout.post(poll)
+        layout.post(progressTick)
         if (update == null && System.currentTimeMillis() - lastCheck > 3_600_000) checkUpdate(true)
     }
 
     override fun onPause() {
         layout.removeCallbacks(poll)
+        layout.removeCallbacks(progressTick)
         ClipboardService.listener = null
         super.onPause()
     }
@@ -142,6 +155,7 @@ class MainActivity : Activity() {
         layout.removeAllViews()
         layout.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(24))
         status = null
+        progress = null
         when {
             Transfer.host(this).isEmpty() -> pairing()
             sharing -> share()
@@ -212,6 +226,39 @@ class MainActivity : Activity() {
         ).apply { topMargin = ui.dp(4); bottomMargin = ui.dp(if (warning) 0 else 12) })
     }
 
+    /** Hidden unless a file is on its way. The ticker fills it in. */
+    private fun progressRow() {
+        val label = ui.oneLine("", 14, ui.ink)
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(ui.accent)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val row = ui.row().apply {
+            minimumHeight = ui.dp(56)
+            addView(ui.column().apply {
+                addView(label)
+                addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(12)))
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ui.small(tr("취소", "Cancel"), ui.accent) { Moving.cancelAll() })
+            (getChildAt(1).layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(14)
+        }
+        add(row, 8)
+        progress = row
+        progressText = label
+        progressBar = bar
+        showProgress()
+    }
+
+    private fun showProgress() {
+        val now = Moving.current()
+        progress?.visibility = if (now == null) View.GONE else View.VISIBLE
+        if (now == null) return
+        val summary = now.summary
+        if (progressText?.text?.toString() != summary) progressText?.text = summary
+        progressBar?.progress = now.percent
+    }
+
     private fun home() {
         title("ClipBridge", null, ui.iconButton("gear", tr("설정", "Settings"), ui.ink) { open(Page.SETTINGS) })
         val mode = ClipboardService.mode(this)
@@ -231,6 +278,7 @@ class MainActivity : Activity() {
             }
         }, 4)
         if (lost) add(ui.button(tr("다시 연결", "Try again"), null, true) { online = null; render(); loadHistory(false) }, 14)
+        progressRow()
         actions(14, !lost)
         add(ui.row().apply {
             minimumHeight = ui.dp(48)
@@ -428,6 +476,7 @@ class MainActivity : Activity() {
                 add(ui.button(tr("보내기", "Send"), "up", true) { sendFiles(files, true) }, 20)
             }
         }
+        progressRow()
         add(statusLine(ui.accent), 14)
     }
 

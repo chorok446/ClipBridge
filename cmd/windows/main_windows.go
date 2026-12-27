@@ -736,6 +736,8 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 				updateDevices(e.Devices)
 			}
 			updateHistory(e.History)
+		case "transfer":
+			updateTransfer(e.Transfer)
 		case "link":
 			online = e.Value == "connected"
 			if online {
@@ -849,6 +851,8 @@ func handler(hwnd uintptr, msg uint32, w, l uintptr) uintptr {
 			if confirm(core.T("최근 공유를 비울까요? 모든 기기의 공유 기록과 허브에 보관 중인 파일이 지워집니다.")) {
 				client.Do(core.Command{Op: "clearHistory"})
 			}
+		case idStopFiles:
+			client.Do(core.Command{Op: "cancelTransfers"})
 		case idTargetBox:
 			chooseTarget()
 		case idSettings:
