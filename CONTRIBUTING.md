@@ -17,7 +17,7 @@ ClipBridge stays small and private. Changes are unlikely to be accepted if they 
 
 ## Labels
 
-Each issue and pull request gets one type, plus the areas it touches.
+Each issue and pull request gets one type, plus the areas it touches. They are added automatically to pull requests from branches in this repository. A maintainer adds them to pull requests from forks.
 
 | Label | Meaning |
 |---|---|
@@ -43,7 +43,7 @@ The [README](README.md#development) lists the required tools and build commands.
 
 ## Make a change
 
-1. Fork the repository and create a `feature/…` or `fix/…` branch from `main`.
+1. Fork the repository and create a branch from `main` that starts with a [type](#commits), such as `feat/…` or `fix/…`.
 2. Keep one topic per pull request.
 3. Add a test that fails without your change when you touch logic, the protocol or security checks.
 4. Run the checks for the parts you changed:
@@ -69,7 +69,18 @@ Every message needs Korean and English. In Go, write Korean in the code and add 
 
 ### Commits
 
-Use a short prefix: `feat`, `fix`, `docs`, `chore`, `test`. Korean or English is fine. Pull requests are squashed into one commit.
+Start branches, commits and pull request titles with one of these types, e.g. `fix: reconnect after sleep`. Korean or English is fine. Pull requests are squashed into one commit.
+
+| Type | When | Label |
+|---|---|---|
+| `feat` | New or improved behavior | ✨ 기능 |
+| `fix` | Something broken or wrong | 🐞 오류 |
+| `perf` | Same behavior, faster | ✨ 기능 |
+| `docs` | Documentation only | 📚 문서 |
+| `refactor` | Same behavior, cleaner code | 🧹 내부 정리 |
+| `test` | Tests only | 🧹 내부 정리 |
+| `ci` | Checks and release setup | 🧹 내부 정리 |
+| `chore` | Versions, dependencies, settings | 🧹 내부 정리 |
 
 ## Review
 

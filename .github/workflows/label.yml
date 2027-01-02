@@ -1,0 +1,54 @@
+# PR을 열면 종류와 분야 라벨을 붙인다. 직접 붙인 라벨은 지우지 않는다.
+# 라벨 이름을 바꾸면 여기도 함께 바꾼다. 없는 이름을 쓰면 새 라벨이 생긴다.
+name: 라벨
+
+on:
+  pull_request:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  label:
+    name: PR 라벨 붙이기
+    # 다른 사람의 포크와 Dependabot이 연 PR에서는 라벨을 쓸 권한이 없다.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.pull_request.number }}
+      TITLE: ${{ github.event.pull_request.title }}
+      BRANCH: ${{ github.head_ref }}
+    steps:
+      - shell: bash
+        run: |
+          # 제목이 'fix:'처럼 시작하지 않으면 브랜치 이름의 앞부분(fix/…)을 본다.
+          prefix='^([a-z]+)(\([^)]*\))?!?:'
+          if [[ $TITLE =~ $prefix ]]; then word=${BASH_REMATCH[1]}; else word=${BRANCH%%/*}; fi
+          case $word in
+            fix|hotfix|security|sec) kind='🐞 오류' ;;
+            feat|feature|perf|design|ui|ux|content) kind='✨ 기능' ;;
+            docs) kind='📚 문서' ;;
+            refactor|chore|ci|test|build|style|release|revert|spike|bench) kind='🧹 내부 정리' ;;
+            *) kind='' ;;
+          esac
+
+          labels=()
+          current=$(gh api "repos/$REPO/issues/$NUMBER" --jq '.labels[].name')
+          if [[ -n $kind ]] && ! grep -qE '^(🐞|✨|📚|🧹|❓) ' <<<"$current"; then labels+=("$kind"); fi
+
+          files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename')
+          area() { if grep -qE "$2" <<<"$files"; then labels+=("$1"); fi; }
+          area '📱 Android' '^android/'
+          area '🍎 Mac' '^Sources/|^Package\.swift'
+          area '🪟 Windows' '^cmd/windows/'
+          area '🔄 연결·전송' '^core/.*\.go$'
+          if grep -qiE '보안|취약|XSS|CSRF|security' <<<"$TITLE $BRANCH"; then labels+=('🔒 보안'); fi
+
+          if (( ${#labels[@]} )); then
+            gh api "repos/$REPO/issues/$NUMBER/labels" "${labels[@]/#/-flabels[]=}" --jq '.[].name'
+          fi
