@@ -1,0 +1,16 @@
+# SHA로 고정한 액션은 취약점 알림이 오지 않는다. 대신 한 달에 한 번 새 버전을 PR 하나로 모아 받는다.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # 나온 지 7일이 안 된 버전은 받지 않는다. 가로채인 릴리스는 대개 며칠 안에 내려간다.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+    labels: ["🚀 배포·CI"]
