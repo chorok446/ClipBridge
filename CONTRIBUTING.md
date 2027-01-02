@@ -21,15 +21,19 @@ Each issue and pull request gets one type, plus the areas it touches. They are a
 
 | Label | Meaning |
 |---|---|
+| ✨ 기능 추가 | Feature: Something new |
 | 🐞 오류 | Bug: Something is broken or wrong |
-| ✨ 기능 | Feature: New or improved behavior |
+| 🎨 UI/UX | UI/UX: Looks, ease of use, accessibility |
+| ⚡ 성능 | Performance: Faster or lighter |
+| 🔒 보안 | Security: Encryption, signing, permissions |
 | 📚 문서 | Docs: Guides and documentation |
-| 🧹 내부 정리 | Internal: Refactoring, tests, CI, releases |
+| 🧪 테스트 | Tests |
+| 🚀 배포·CI | CI and releases |
+| 🧹 내부 정리 | Internal: Refactoring, versions, settings |
 | ❓ 질문 | Question: Needs an answer or a decision |
 | 👀 확인 필요 | Needs checking: Someone has to verify or try it |
 | 📱 Android · 🍎 Mac · 🪟 Windows | Platform: Which app it affects |
 | 🔄 연결·전송 | Connection: Pairing, clipboard and file transfer |
-| 🔒 보안 | Security: Encryption, signing, permissions |
 
 ## Set up
 
@@ -69,17 +73,19 @@ Every message needs Korean and English. In Go, write Korean in the code and add 
 
 ### Commits
 
-Start branches, commits and pull request titles with one of these types, e.g. `fix: reconnect after sleep`. Korean or English is fine. Pull requests are squashed into one commit.
+Start branches, commits and pull request titles with one of these types, e.g. `fix: reconnect after sleep`. The title alone should tell people what changes. Korean or English is fine. Pull requests are squashed into one commit.
 
 | Type | When | Label |
 |---|---|---|
-| `feat` | New or improved behavior | ✨ 기능 |
+| `feat` | Something new | ✨ 기능 추가 |
 | `fix` | Something broken or wrong | 🐞 오류 |
-| `perf` | Same behavior, faster | ✨ 기능 |
+| `ui` | Looks, ease of use, accessibility | 🎨 UI/UX |
+| `perf` | Same behavior, faster | ⚡ 성능 |
+| `security` | Vulnerabilities and permissions | 🔒 보안 |
 | `docs` | Documentation only | 📚 문서 |
+| `test` | Tests only | 🧪 테스트 |
+| `ci` | Checks and releases | 🚀 배포·CI |
 | `refactor` | Same behavior, cleaner code | 🧹 내부 정리 |
-| `test` | Tests only | 🧹 내부 정리 |
-| `ci` | Checks and release setup | 🧹 내부 정리 |
 | `chore` | Versions, dependencies, settings | 🧹 내부 정리 |
 
 ## Review

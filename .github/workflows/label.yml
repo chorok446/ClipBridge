@@ -30,16 +30,24 @@ jobs:
           prefix='^([a-z]+)(\([^)]*\))?!?:'
           if [[ $TITLE =~ $prefix ]]; then word=${BASH_REMATCH[1]}; else word=${BRANCH%%/*}; fi
           case $word in
-            fix|hotfix|security|sec) kind='🐞 오류' ;;
-            feat|feature|perf|design|ui|ux|content) kind='✨ 기능' ;;
+            feat|feature|content) kind='✨ 기능 추가' ;;
+            fix|hotfix) kind='🐞 오류' ;;
+            ui|ux|design) kind='🎨 UI/UX' ;;
+            perf) kind='⚡ 성능' ;;
+            security|sec) kind='🔒 보안' ;;
             docs) kind='📚 문서' ;;
-            refactor|chore|ci|test|build|style|release|revert|spike|bench) kind='🧹 내부 정리' ;;
+            test|bench) kind='🧪 테스트' ;;
+            ci|deploy|release) kind='🚀 배포·CI' ;;
+            refactor|chore|build|style|revert|spike) kind='🧹 내부 정리' ;;
             *) kind='' ;;
           esac
+          if ! [[ $TITLE =~ $prefix ]]; then echo "::warning::PR 제목을 '종류: 설명'으로 바꿔 주세요. 예: fix: 로그인 뒤 빈 화면이 나오는 문제 수정"; fi
 
           labels=()
           current=$(gh api "repos/$REPO/pulls/$NUMBER" --jq '.labels[].name')
-          if [[ -n $kind ]] && ! grep -qE '^(🐞|✨|📚|🧹|❓) ' <<<"$current"; then labels+=("$kind"); fi
+          if [[ -n $kind ]] && ! grep -qE '^(✨|🐞|🎨|⚡|🔒|📚|🧪|🚀|🧹|❓) ' <<<"$current"; then labels+=("$kind"); fi
+          # 보안은 다른 종류와 함께 붙을 수 있다.
+          if [[ $kind != '🔒 보안' ]] && grep -qiE '보안|취약|XSS|CSRF|security' <<<"$TITLE"; then labels+=('🔒 보안'); fi
 
           files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename')
           area() { if grep -qE "$2" <<<"$files"; then labels+=("$1"); fi; }
@@ -47,7 +55,6 @@ jobs:
           area '🍎 Mac' '^Sources/|^Package\.swift'
           area '🪟 Windows' '^cmd/windows/'
           area '🔄 연결·전송' '^core/.*\.go$'
-          if grep -qiE '보안|취약|XSS|CSRF|security' <<<"$TITLE $BRANCH"; then labels+=('🔒 보안'); fi
 
           if (( ${#labels[@]} )); then
             gh api "repos/$REPO/issues/$NUMBER/labels" "${labels[@]/#/-flabels[]=}" --jq '.[].name'
