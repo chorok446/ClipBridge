@@ -1,6 +1,6 @@
 name: Feature idea · 기능 제안
 description: Suggest an improvement. 개선할 점을 제안할 때
-labels: [enhancement]
+labels: ["✨ 기능"]
 body:
   - type: textarea
     id: problem

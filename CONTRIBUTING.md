@@ -15,6 +15,22 @@ Thank you for your interest in ClipBridge. This is a personal project maintained
 
 ClipBridge stays small and private. Changes are unlikely to be accepted if they need a cloud service or account, collect usage data, expose the hub to the internet, or add a large dependency for a small benefit.
 
+## Labels
+
+Each issue and pull request gets one type, plus the areas it touches.
+
+| Label | Meaning |
+|---|---|
+| 🐞 오류 | Bug: Something is broken or wrong |
+| ✨ 기능 | Feature: New or improved behavior |
+| 📚 문서 | Docs: Guides and documentation |
+| 🧹 내부 정리 | Internal: Refactoring, tests, CI, releases |
+| ❓ 질문 | Question: Needs an answer or a decision |
+| 👀 확인 필요 | Needs checking: Someone has to verify or try it |
+| 📱 Android · 🍎 Mac · 🪟 Windows | Platform: Which app it affects |
+| 🔄 연결·전송 | Connection: Pairing, clipboard and file transfer |
+| 🔒 보안 | Security: Encryption, signing, permissions |
+
 ## Set up
 
 The [README](README.md#development) lists the required tools and build commands. The [Architecture](https://github.com/chorok446/ClipBridge/wiki/Architecture) and [Protocol](https://github.com/chorok446/ClipBridge/wiki/Protocol) wiki pages explain how the parts fit together.
