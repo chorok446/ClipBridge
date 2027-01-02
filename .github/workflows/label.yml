@@ -38,7 +38,7 @@ jobs:
           esac
 
           labels=()
-          current=$(gh api "repos/$REPO/issues/$NUMBER" --jq '.labels[].name')
+          current=$(gh api "repos/$REPO/pulls/$NUMBER" --jq '.labels[].name')
           if [[ -n $kind ]] && ! grep -qE '^(🐞|✨|📚|🧹|❓) ' <<<"$current"; then labels+=("$kind"); fi
 
           files=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename')
